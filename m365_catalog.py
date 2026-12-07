@@ -1763,10 +1763,20 @@ _SECRET_RE = re.compile(r"(?i)(--(?:new|current)?password(?:\s+|=))(\"[^\"]*\"|'
 _BEARER_RE = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{16,}")
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*")
 
+# v0.25 (11-18-2026): passwords in a command's OUTPUT. 'entra user add' prints the
+# new user with the password added (CLI user-add.js: user.password = ...;
+# logger.log(user)) - found in a live run. JSON output: '"password": "<pw>"';
+# text output: a line 'password   : <pw>'. 'passwordPolicies' and the like are
+# left alone (the name must be exactly password).
+_JSON_PW_RE = re.compile(r'(?i)("password"\s*:\s*)"(?:[^"\\]|\\.)*"')
+_TEXT_PW_RE = re.compile(r"(?im)^(\s*password\s*:[ \t]*)\S[^\r\n]*")
+
 def redact_secrets(text):
     try:
         text = _SECRET_RE.sub(lambda m_: m_.group(1) + "********", str(text))
         text = _BEARER_RE.sub(lambda m_: m_.group(1) + "********", text)
+        text = _JSON_PW_RE.sub(lambda m_: m_.group(1) + '"********"', text)   # v0.25
+        text = _TEXT_PW_RE.sub(lambda m_: m_.group(1) + "********", text)     # v0.25
         return _JWT_RE.sub("********", text)
     except Exception:
         return text                       # never let masking break logging

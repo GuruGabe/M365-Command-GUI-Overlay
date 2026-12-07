@@ -78,6 +78,28 @@ a task is a few lines and needs no new code. Please keep it dependency-free
 before adding it.
 
 ## Session log
+- 11-18-2026 (v0.25, approved for users, groups and Teams): third live run of the
+  CHANGE tasks, on CLI 12.0.0 (_scratch\m365live1118\live.py - commands built by the
+  real catalog; throwaway m365gui-live1118a/b@<tenant>.onmicrosoft.com, group 'M365GUI
+  Live 1118 Sec', Teams 'M365GUI Live 1118 Team' / 'Teamify'; all deleted AND purged,
+  checked). OK: Create user (force Yes and No), Reset password (force No and Yes),
+  rename, usage location, job fields, set / remove manager, block / unblock, create /
+  rename / delete group, add member / owner, make owner / back to member, remove
+  member, Create a Team, Team role / remove / add, channel add / remove, archive /
+  unarchive, teamify, Delete a Team, Restore a deleted M365 group (--id), delete /
+  restore / permanently delete user. FAILED: 'Archive a Team and make its files
+  read-only' (Teams 'Templates backend request ArchiveRequest' error); retest
+  archive_ro.py on a fresh Team: 'Could not update Sharepoint site permissions /
+  archival state because the team's site url is not available' even after Entra
+  showed the group's siteUrl + 2 min (same as 11-02) - Microsoft side; the task
+  description already says so. Unarchive after a refused archive fails too. SECURITY FOUND: 'entra user add' prints the user WITH the password
+  (CLI user-add.js: user.password = ...; logger.log(user)), so the session log held
+  it -> redact_secrets masks '"password": "..."' and 'password : ...' output lines
+  (passwordPolicies etc. untouched). 2 old logs in %LOCALAPPDATA%\M365GUI\Logs
+  (10-30-2026, throwaway users) held one each - masked in place. Not run: Empty the user
+  recycle bin (every deleted user), Invite a guest (tenant blocks invites).
+  Test: test_v025_output_passwords.py.
+- 11-16-2026: v0.24 published by the 5 PM daily release (Release-M365GUI.ps1).
 - 11-16-2026 (v0.24, built in _scratch\m365dev24): Create user gets random_key
   + YES_NO force box (CLI user-add.js sends forceChangePasswordNextSignIn false
   when the switch is left out, and would generate + print a password if

@@ -1,6 +1,23 @@
 ================================================================================
   CHANGELOG - M365GUI
 ================================================================================
+11-18-2026  v0.25 SECURITY: CREATE USER'S PASSWORD NO LONGER IN THE LOG.
+                  - Create user: the CLI prints the new account with its
+                    password added ('password': ..., also when you typed it).
+                    M365GUI showed that in the window - and wrote it to the
+                    session log file in Logs\. The log now shows ******** for
+                    a password in a command's output too (JSON and text), as
+                    it already did for the password in the command itself.
+                    Found in a live run of the tasks that change things.
+                    Delete older session logs that hold an initial password
+                    (Logs\M365GUI_<date>_<time>.log, after a Create user run).
+                  - Live run on CLI 12.0.0 (throwaway user, group and Team, all
+                    deleted): every user, group and Team task that changes
+                    things worked as built - except 'Archive a Team and make
+                    its files read-only', which Microsoft refuses on a new
+                    Team ('the team's site url is not available'), as its
+                    description says; 'Archive a Team' works.
+                  - Tests: tests\test_v025_output_passwords.py.
 11-16-2026  v0.24 CREATE USER: RANDOM PASSWORD, CHANGE AT FIRST SIGN-IN A CHOICE.
                   - Create user: leave the password blank for a random one,
                     shown once in its own window (desktop and browser) and
