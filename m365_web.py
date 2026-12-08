@@ -251,6 +251,11 @@ def run_command(job, argv, save_fmt=None, save_name="results"):
             job.out(unknown + "\n")
     job.rc = proc.returncode
     job.out("\n[exit code %d]\n" % proc.returncode)
+    if proc.returncode != 0:
+        # v0.26: the CLI cannot sign in at all (m365_setup.cli_part_missing).
+        note = m365_setup.cli_part_missing_note("".join(job.lines[-200:]))
+        if note:
+            job.out(note + "\n")
     if cat.changes_connection(argv):
         GROUP_CACHE["groups"] = None         # v0.11: may be another tenant now
 

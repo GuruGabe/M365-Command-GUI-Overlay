@@ -78,6 +78,23 @@ a task is a few lines and needs no new code. Please keep it dependency-free
 before adding it.
 
 ## Session log
+- 12-07-2026 (v0.26): CLI 12.1.0 moved @azure/msal-node-extensions to
+  optionalDependencies but dist/auth/msalCachePlugin.js imports it unconditionally
+  on Windows (file fallback is Linux-only). Its dependency keytar installs with
+  'prebuild-install || npm run build'; AppLocker script rules blocked
+  node_modules\.bin\prebuild-install.cmd for a non-administrator (AppLocker log
+  8007 'was prevented from running', reproduced in two scratch installs), npm
+  dropped the optional package silently, and every command failed 'Your login
+  has expired ... Cannot find package'. Run by node.exe directly, the keytar
+  N-API prebuilt installs fine (Node 26 is not the cause). M365GUI now names it:
+  m365_setup.cli_part_missing / cli_part_missing_note (top bar, desktop and
+  browser run output; setup_can_fix False for it). pnp/cli-microsoft365#7678
+  fixed in 12.1.0 (flow commands z.guid(); live: both flow ids 12.0 refused now
+  list owners and runs) - flow task texts updated. Suite
+  on CLI 12.1.0: 60/0 before the change. Live read-only run on 12.1.0
+  (_scratch\m365_live_readonly_cli121.txt): 94 of 95 OK; Sensitivity labels
+  'resource could not be found' as always (none / not licensed). Nothing that
+  worked on 12.0 broke. Test: test_v026_cli_part_missing.py.
 - 11-18-2026 (v0.25, approved for users, groups and Teams): third live run of the
   CHANGE tasks, on CLI 12.0.0 (_scratch\m365live1118\live.py - commands built by the
   real catalog; throwaway m365gui-live1118a/b@<tenant>.onmicrosoft.com, group 'M365GUI

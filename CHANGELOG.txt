@@ -1,6 +1,24 @@
 ================================================================================
   CHANGELOG - M365GUI
 ================================================================================
+12-07-2026  v0.26 CLI 12.1: A MISSING SIGN-IN PART IS NAMED, WITH THE FIX.
+                  - CLI 12.1 keeps its sign-in in Windows' protected storage
+                    through an optional npm package. When its install step is
+                    blocked (AppLocker script rules when npm ran without
+                    administrator rights), npm leaves it out without an error
+                    and every command fails with "Your login has expired ...
+                    Cannot find package '@azure/msal-node-extensions'" -
+                    signing in again cannot fix that. The top bar and a failed
+                    task now say what is wrong and how to fix it (reinstall
+                    the CLI from a Command Prompt run as administrator), and
+                    Set up the CLI is not offered for it.
+                  - Owners of a flow / Run history of a flow: the CLI's
+                    'Invalid UUID' error on some real flow ids is fixed in CLI
+                    12.1.0; the task texts say so.
+                  - Checked against CLI 12.1.0: every task's options match the
+                    CLI's own documentation; every read-only task that needs
+                    no typed value was run live and worked.
+                  - Tests: tests\test_v026_cli_part_missing.py.
 11-18-2026  v0.25 SECURITY: CREATE USER'S PASSWORD NO LONGER IN THE LOG.
                   - Create user: the CLI prints the new account with its
                     password added ('password': ..., also when you typed it).

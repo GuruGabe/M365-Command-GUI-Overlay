@@ -43,8 +43,9 @@ import m365_catalog as c
 groups = c.TASKS.values() if isinstance(c.TASKS, dict) else [c.TASKS]
 descs = {t["name"]: t["desc"] for group in groups for t in group}
 for name in ("Owners of a flow", "Run history of a flow"):
-    check("v11.11 and v12.0" in descs.get(name, "") and "Invalid UUID" in descs.get(name, ""),
-          "%s: the Invalid UUID note names CLI 11.11 and 12.0" % name)
+    # v0.26: #7678 fixed in CLI 12.1.0 - the note now says it is only before 12.1.
+    check("before 12.1" in descs.get(name, "") and "Invalid UUID" in descs.get(name, ""),
+          "%s: the Invalid UUID note says it is fixed in CLI 12.1" % name)
 guest = descs.get("External (guest) users files were shared with", "")
 check("fixed in CLI 12.0" in guest and "update the CLI" in guest, "guest list: fixed in 12.0 - update the CLI")
 

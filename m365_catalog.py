@@ -1332,8 +1332,8 @@ TASKS = {
   T("Owners of a flow",
     "Who owns one Power Automate flow (and can change it). Id is the person's or "
     "group's Entra object id; Type says which. "
-    "The CLI (v11.11 and v12.0) refuses some real flow ids with 'flowName: Invalid UUID' "
-    "(live: 2 of 6) - look those up in the Power Platform admin center instead. "
+    "CLI versions before 12.1 refuse some real flow ids with 'flowName: Invalid UUID' "
+    "(fixed in 12.1.0) - update the CLI (Settings > Set up the CLI) if you see it. "
     "You need to be a Power Platform or Global administrator.",
     "flow owner list --environmentName {env} --flowName {flow} --asAdmin --output text",
     [F("Environment name (the Name column of 'Power Platform environments')", "env"),
@@ -1341,8 +1341,8 @@ TASKS = {
   T("Run history of a flow",
     "When one Power Automate flow ran and whether each run worked. Blank means it has "
     "not run (or not in the time Microsoft keeps run history). "
-    "The CLI (v11.11 and v12.0) refuses some real flow ids with 'flowName: Invalid UUID' "
-    "(live: 2 of 6) - look those up in the Power Platform admin center instead. "
+    "CLI versions before 12.1 refuse some real flow ids with 'flowName: Invalid UUID' "
+    "(fixed in 12.1.0) - update the CLI (Settings > Set up the CLI) if you see it. "
     "You need to be a Power Platform or Global administrator.",
     "flow run list --environmentName {env} --flowName {flow} [--status {status}] --asAdmin "
     "--output text",

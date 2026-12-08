@@ -47,7 +47,7 @@ import m365_update             # macOS / Linux updater + What's new (from GAMGUI
 import m365_setup              # v0.12: the "Set up the CLI" window's facts
 
 APP_NAME = "M365GUI"
-APP_VERSION = "0.25"
+APP_VERSION = "0.26"
 
 # GitHub repo that publishes M365GUI releases, and the API endpoint used by
 # the built-in update check. The check only READS this public endpoint.
@@ -272,6 +272,11 @@ def account_text(m365_path, run):
     who = info.get("connectedAs") if isinstance(info, dict) else None
     if who:
         return "Signed in as: " + who
+    if m365_setup.cli_part_missing(out):
+        # v0.26: the CLI is missing @azure/msal-node-extensions (see m365_setup).
+        return ("Signed in as: (the CLI is missing a part it needs to sign in - reinstall "
+                "it from a Command Prompt run as administrator: "
+                + m365_setup.CLI_REINSTALL_COMMAND + ")")
     if "logged out" in out.lower() or "not logged" in out.lower():
         return "Signed in as: nobody - run 'm365 login'"
     if "timed out after" in out:
@@ -1269,6 +1274,10 @@ class M365Gui(tk.Tk):
                 if unknown:
                     self.output_queue.put("\n" + unknown + "\n")
                     self._log("UNKNOWN COMMAND: " + m365_setup.unknown_command(unknown))
+                elif proc.returncode != 0 and m365_setup.cli_part_missing("".join(recent)):
+                    # v0.26: the CLI cannot sign in at all - say how to fix it.
+                    self.output_queue.put("\n[exit code %d]\n%s\n" % (
+                        proc.returncode, m365_setup.cli_part_missing_note("".join(recent))))
                 elif proc.returncode != 0:
                     self.output_queue.put(
                         "\n[exit code %d]  Tip: if the error is unclear (m365 "

@@ -177,7 +177,34 @@ def unknown_command_note(output):
 
 
 def setup_can_fix(output):
-    return bool(_SETUP_ERRORS.search(output or ""))
+    # 0.26: not when the CLI itself is missing a part - signing in cannot fix that.
+    return bool(_SETUP_ERRORS.search(output or "")) and not cli_part_missing(output)
+
+
+# v0.26 (12-07-2026): CLI 12.1+ keeps its sign-in in Windows' protected storage
+# through the OPTIONAL npm package @azure/msal-node-extensions (keytar inside). Its
+# install step (node_modules\.bin\prebuild-install.cmd) is blocked by AppLocker /
+# WDAC script rules when npm runs without administrator rights; npm then leaves the
+# package out without an error, and every command fails with this - the CLI words it
+# "Your login has expired", but signing in again cannot fix it. Seen live 12-07-2026.
+_CLI_PART_MISSING = re.compile(r"Cannot find package '@azure/msal-node-extensions'")
+CLI_REINSTALL_COMMAND = "npm install -g @pnp/cli-microsoft365"
+
+
+def cli_part_missing(output):
+    return bool(_CLI_PART_MISSING.search(output or ""))
+
+
+def cli_part_missing_note(output):
+    # The line shown after a failed task, or "".
+    if not cli_part_missing(output):
+        return ""
+    return ("[The CLI for Microsoft 365 on this computer is missing a part it needs to "
+            "keep your sign-in (@azure/msal-node-extensions), so signing in again will "
+            "not help. npm leaves that part out without an error when its install step "
+            "is blocked - for example by AppLocker script rules when npm ran without "
+            "administrator rights. Fix: open a Command Prompt AS ADMINISTRATOR and run  "
+            + CLI_REINSTALL_COMMAND + "  then sign in again. Nothing was changed.]")
 
 
 def login_command(auth_type):

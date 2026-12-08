@@ -218,6 +218,16 @@
                                message (often a missing Graph permission or a
                                premium-license requirement).
    "not signed in"           - Run "m365 login" in a terminal.
+   "the CLI is missing a part it needs to sign in" / "Cannot find package
+   '@azure/msal-node-extensions'"
+                             - CLI 12.1 needs that optional npm package to keep
+                               your sign-in; npm leaves it out without an error
+                               when its install step is blocked (for example by
+                               AppLocker script rules when npm ran without
+                               administrator rights). Open a Command Prompt AS
+                               ADMINISTRATOR, run
+                               npm install -g @pnp/cli-microsoft365
+                               then sign in again. Signing in alone cannot fix it.
    "Node.js is not ready - no version chosen in nvm"
                              - nvm (a Node.js version manager) has no Node.js
                                version chosen. In a terminal run
