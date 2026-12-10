@@ -83,7 +83,11 @@
    if its SHA-256 matches the release notes. Windows: an installed copy
    re-runs the new Setup.exe (administrator approval needed); a portable copy
    is replaced by updatem365gui.ps1, keeping m365gui.ini and Logs. Help >
-   What's new lists the changes.
+   What's new lists the changes. The updater logs to M365GUI-Update.log in the
+   Logs folder M365GUI itself uses (the portable folder, or
+   %LOCALAPPDATA%\M365GUI\Logs for the installed copy). Run as administrator,
+   it only ever reopens the installed (Program Files) copy - never a portable
+   copy that other users could have changed.
    NO QUESTION (v0.19): Help > Install updates automatically (off by
    default) installs an update found at startup straight away - M365GUI
    closes, updates and reopens by itself (on Windows the updater runs

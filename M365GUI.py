@@ -47,7 +47,7 @@ import m365_update             # macOS / Linux updater + What's new (from GAMGUI
 import m365_setup              # v0.12: the "Set up the CLI" window's facts
 
 APP_NAME = "M365GUI"
-APP_VERSION = "0.26"
+APP_VERSION = "0.27"
 
 # GitHub repo that publishes M365GUI releases, and the API endpoint used by
 # the built-in update check. The check only READS this public endpoint.
@@ -1870,8 +1870,12 @@ class M365Gui(tk.Tk):
         self._save_setting("silent_update_failed", pending)
         self._log("Automatic update to " + pending + " did not finish (still "
                   + APP_VERSION + ").")
-        where = (os.path.join(app_dir(), "Logs", "M365GUI-Update.log")
-                 if sys.platform == "win32" else os.path.join(LOG_DIR, "m365gui-update.log"))
+        # 12-10-2026: the updater logs next to this copy's own logs (LOG_DIR):
+        # the portable folder for a portable copy, %LOCALAPPDATA% for the
+        # installed one (an administrator update no longer writes into a
+        # folder other users can change).
+        where = os.path.join(LOG_DIR, "M365GUI-Update.log"
+                             if sys.platform == "win32" else "m365gui-update.log")
         messagebox.showwarning(
             APP_NAME + " - Automatic update",
             "The automatic update to " + pending + " did not finish, so this is still "

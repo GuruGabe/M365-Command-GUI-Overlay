@@ -78,7 +78,11 @@
     Author:   Gabe - FSISD IT Department (built with Claude)
     Created:  10-23-2026 (from GAMGUI's updategamgui.ps1 2.1)
     Modified: 11-16-2026
-    Version:  1.2
+    Version:  1.3
+              (1.3: SECURITY - an administrator run starts only the
+              registered Setup.exe copy, never a portable copy in a
+              folder other users can change; the update log moves to
+              %LOCALAPPDATA%\M365GUI\Logs except for -InstallType zip.)
               (1.2: works in PowerShell's Constrained Language Mode - PCs with
               AppLocker / WDAC script rules. It stopped on its first line
               there before; the update log now names the language mode.)
@@ -151,7 +155,24 @@ $ExePath      = Join-Path $InstallRoot "M365GUI.exe"
 # The update log always lives with the portable copy's Logs folder (or is
 # created there) so there is one predictable place to look, regardless of which
 # install type triggered the run.
-$LogDir       = Join-Path $InstallRoot "Logs"
+# SECURITY (12-10-2026): only a portable-only run (-InstallType zip) logs into
+# the portable copy's own Logs folder. Every other run - above all the
+# administrator run that updates the Program Files copy - logs into the
+# per-user folder the installed app uses (%LOCALAPPDATA%\M365GUI\Logs). An
+# administrator process must never write into -InstallRoot: its default is a
+# folder every signed-in user can change, so a user could swap the Logs folder
+# for a link that points somewhere else.
+if ($InstallType -eq "zip") {
+    $LogDir   = Join-Path $InstallRoot "Logs"
+} else {
+    # LOCALAPPDATA is always set for a signed-in user; the fallback covers a
+    # run under an account whose environment lacks it.
+    $LocalData = $env:LOCALAPPDATA
+    if ([string]::IsNullOrWhiteSpace($LocalData)) {
+        $LocalData = Join-Path $env:USERPROFILE "AppData\Local"
+    }
+    $LogDir   = Join-Path $LocalData "M365GUI\Logs"
+}
 $LogFile      = Join-Path $LogDir     "M365GUI-Update.log"
 
 $ApiUrl       = "https://api.github.com/repos/$Repo/releases/latest"
@@ -242,6 +263,28 @@ function Test-IsAdmin {
     # administrator (elevated), "System" (S-1-16-16384) for SYSTEM.
     $groups = & (Join-Path $env:SystemRoot "System32\whoami.exe") /groups 2>$null
     return [bool]($groups -match "S-1-16-12288|S-1-16-16384")
+}
+
+function Get-LaunchPath {
+    # SECURITY (12-10-2026): picks the copy to start after an update, or $null.
+    #   - The registered Setup.exe copy (its folder comes from HKLM, written by
+    #     the installer; normally only administrators can change it) is always
+    #     allowed.
+    #   - A portable copy (-InstallRoot) is started ONLY when this script is NOT
+    #     running as administrator and the run was not an -InstallType exe run.
+    #     Any signed-in user may be able to create or replace a portable copy's
+    #     M365GUI.exe (folders made at the top of C: let them); started from an administrator
+    #     process it would run with administrator rights.
+    param($ExeInfo)
+    $installed = $null
+    if ($ExeInfo -and $ExeInfo.Present -and $ExeInfo.InstallLocation) {
+        $candidate = Join-Path $ExeInfo.InstallLocation "M365GUI.exe"
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $installed = $candidate }
+    }
+    if ($InstallType -eq "exe") { return $installed }
+    if (Test-IsAdmin) { return $installed }
+    if (Test-Path -LiteralPath $ExePath -PathType Leaf) { return $ExePath }
+    return $installed
 }
 
 function Get-ExeInstall {
@@ -591,18 +634,15 @@ try {
     }
 
     # -- Step 4: optionally launch ---------------------------------------------
-    # Prefer the portable exe; otherwise the exe install's location.
+    # Get-LaunchPath decides which copy is safe to start (never a portable copy
+    # from an administrator run - see the function).
     if ($Launch) {
-        $launchExe = $null
-        if (Test-Path -LiteralPath $ExePath) {
-            $launchExe = $ExePath
-        } elseif ($exeInfo.Present -and $exeInfo.InstallLocation) {
-            $candidate = Join-Path $exeInfo.InstallLocation "M365GUI.exe"
-            if (Test-Path -LiteralPath $candidate) { $launchExe = $candidate }
-        }
+        $launchExe = Get-LaunchPath -ExeInfo $exeInfo
         if ($launchExe) {
             Say "Launching M365GUI..."
             Start-Process -FilePath $launchExe
+        } else {
+            Say "Open M365GUI again yourself (an administrator update never starts a portable copy)." "Yellow"
         }
     }
 
@@ -616,10 +656,15 @@ catch {
     Write-Log ("ERROR: " + $err)
     # 1.1: a hidden (-Quiet) update started by M365GUI must not leave it closed -
     # reopen the copy that is there (M365GUI then says the update did not finish).
-    if ($Launch -and (Test-Path -LiteralPath $ExePath)) {
+    # The same safe choice as step 4: never a portable copy from an
+    # administrator run.
+    if ($Launch) {
         try {
-            Write-Log "Reopening M365GUI after the failed update."
-            Start-Process -FilePath $ExePath
+            $reopen = Get-LaunchPath -ExeInfo (Get-ExeInstall)
+            if ($reopen) {
+                Write-Log "Reopening M365GUI after the failed update."
+                Start-Process -FilePath $reopen
+            }
         } catch {
             Write-Log ("Could not reopen M365GUI: " + $_.Exception.Message)
         }

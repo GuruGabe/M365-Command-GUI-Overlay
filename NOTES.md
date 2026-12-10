@@ -78,6 +78,14 @@ a task is a few lines and needs no new code. Please keep it dependency-free
 before adding it.
 
 ## Session log
+- 12-10-2026 (v0.27): SECURITY - the updater, run as administrator for the
+  installed copy (-InstallType exe -Launch), reopened -InstallRoot\M365GUI.exe
+  first (default C:\M365GUI, a folder any signed-in user can create or change).
+  updatem365gui.ps1 1.3: Get-LaunchPath (administrator run or -InstallType exe ->
+  only the registered InstallLocation copy), log in %LOCALAPPDATA%\M365GUI\Logs
+  unless -InstallType zip. tests\test_v027_updater_admin.py runs the real
+  function in PowerShell against fake folders.
+- 12-08-2026: v0.26 published by the 5 PM daily release (Release-M365GUI.ps1).
 - 12-07-2026 (v0.26): CLI 12.1.0 moved @azure/msal-node-extensions to
   optionalDependencies but dist/auth/msalCachePlugin.js imports it unconditionally
   on Windows (file fallback is Linux-only). Its dependency keytar installs with
