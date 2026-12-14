@@ -1,6 +1,9 @@
 ================================================================================
   CHANGELOG - M365GUI
 ================================================================================
+12-14-2026  v0.28 MAINTENANCE RELEASE.
+                  - No change to what the program does. Version bump so the
+                    project notes (NOTES.md session log) are published too.
 12-10-2026  v0.27 UPDATER SECURITY FIX.
                   - SECURITY: when the installed (Program Files) copy updated
                     itself, its updater ran as administrator and then reopened

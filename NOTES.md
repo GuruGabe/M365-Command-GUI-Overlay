@@ -78,6 +78,8 @@ a task is a few lines and needs no new code. Please keep it dependency-free
 before adding it.
 
 ## Session log
+- 12-14-2026: v0.28 (notes-only maintenance release) published by the daily release (Release-M365GUI.ps1).
+- 12-10-2026: v0.27 published by the 5 PM daily release (Release-M365GUI.ps1).
 - 12-10-2026 (v0.27): SECURITY - the updater, run as administrator for the
   installed copy (-InstallType exe -Launch), reopened -InstallRoot\M365GUI.exe
   first (default C:\M365GUI, a folder any signed-in user can create or change).
