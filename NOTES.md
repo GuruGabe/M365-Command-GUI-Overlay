@@ -78,6 +78,15 @@ a task is a few lines and needs no new code. Please keep it dependency-free
 before adding it.
 
 ## Session log
+- 12-17-2026 (v0.29): startup warning when M365GUI, the m365 CLI or Node.js
+  runs from a folder other people can change (Everyone / Authenticated Users /
+  Users / Domain Users... with write, delete, change-permission or
+  take-ownership rights on the folder, the program, or delete rights on a
+  folder above it). Read-only check (folder_safety.py, the same file as
+  GAMGUI 3.13; DACL read with GetNamedSecurityInfoW). Instructions only - the
+  app never changes permissions itself (that would need elevation). Turn off
+  per folder (folder_warning_ignore) or for good (folder_warning). README:
+  Setup.exe recommended on Windows + why. Browser banner (/api/foldersafety).
 - 12-14-2026: v0.28 (notes-only maintenance release) published by the daily release (Release-M365GUI.ps1).
 - 12-10-2026: v0.27 published by the 5 PM daily release (Release-M365GUI.ps1).
 - 12-10-2026 (v0.27): SECURITY - the updater, run as administrator for the

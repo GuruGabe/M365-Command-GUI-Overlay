@@ -1,6 +1,35 @@
 ================================================================================
   CHANGELOG - M365GUI
 ================================================================================
+12-17-2026  v0.29 A WARNING WHEN M365GUI, THE CLI OR NODE.JS RUNS FROM A FOLDER
+                  OTHERS CAN CHANGE.
+                  - Windows: a moment after M365GUI starts, it checks whether
+                    other people who sign in to the computer (Everyone,
+                    Authenticated Users, Users, Domain Users...) can change
+                    the folder M365GUI, the m365 CLI or Node.js runs from -
+                    for example C:\M365GUI, which every signed-in user can
+                    change. Anyone who can could swap in their own program,
+                    which would then run with your Microsoft 365
+                    administrator sign-in. M365GUI only reads the
+                    permissions; it never changes them.
+                  - The window names the folder and the group. How to fix...
+                    shows two ways: install it in Program Files (Setup.exe;
+                    the CLI in npm's default folder; Node.js with its
+                    installer), or secure the folder with five icacls
+                    commands (Copy the commands button; Command Prompt as
+                    administrator).
+                  - Remind me next time; Don't warn me about these folders (a
+                    different folder still warns); Help > Warn at startup
+                    about folders other people can change (off / on for
+                    good); Help > Check for folders other people can
+                    change... (any time). The browser version shows a
+                    banner.
+                  - README: on Windows the Setup.exe install is recommended,
+                    with a section on why.
+                  - The check (folder_safety.py) is the same file GAMGUI 3.13
+                    uses.
+                  - Tests: tests\test_v029_folder_safety.py (real permissions
+                    on a test folder) and tests\test_v029_folder_warning.py.
 12-14-2026  v0.28 MAINTENANCE RELEASE.
                   - No change to what the program does. Version bump so the
                     project notes (NOTES.md session log) are published too.

@@ -78,6 +78,48 @@
    Either way: m365 is found automatically if it is on the PATH (or in npm's
    usual folders). If not, click "Locate m365..." (top right); the choice is
    saved in m365gui.ini.
+
+   ON WINDOWS, USE THE INSTALLER (Setup.exe) - WHY
+     A program is only as safe as the folder it runs from. C:\Program Files
+     can be changed only by administrators. A folder made at the top of C:
+     (C:\M365GUI, C:\Tools...) gives every signed-in user (Authenticated
+     Users) permission to change it, and a network share can be changed by
+     anyone who can write to the share.
+     M365GUI runs the CLI, which signs in to Microsoft 365 as YOU - usually
+     an administrator. Anyone who can change the folder M365GUI, the CLI or
+     Node.js runs from can replace the program, or add a file it loads at
+     start (a portable copy loads Python from its _internal\ folder).
+     Nothing looks different; the next time an administrator starts it,
+     their code runs with that administrator's Windows rights and Microsoft
+     365 sign-in.
+     The installer also: keeps each person's settings and logs in their own
+     %LOCALAPPDATA%\M365GUI; updates by re-running the new Setup.exe (checked
+     against the release's SHA-256, one administrator prompt); uninstalls
+     from Add/Remove Programs. Since 0.27 an elevated update starts only the
+     Program Files copy, never a portable one.
+     Portable is still fine in a folder only you can change (your profile, a
+     USB drive you keep). The CLI: npm install -g uses %APPDATA%\npm (your
+     profile) by default; Node.js's installer uses C:\Program Files\nodejs.
+
+   THE FOLDER WARNING (0.29, Windows)
+     A moment after it starts, M365GUI checks whether other people can change
+     the folder M365GUI, the m365 CLI or Node.js runs from (it only READS the
+     permissions). If they can, a window names the folder and the group:
+       How to fix...        two ways: install it in Program Files (Setup.exe;
+                            the CLI in npm's default folder; Node.js with its
+                            installer), or keep the folder and secure it -
+                            five icacls commands for a Command Prompt opened
+                            with "Run as administrator" ("Copy the commands").
+       Remind me next time  closes the window.
+       Don't warn me about these folders
+                            accept the risk for these folders (m365gui.ini
+                            folder_warning_ignore); a different folder still
+                            warns.
+     Help > Warn at startup about folders other people can change: on/off for
+     good (m365gui.ini folder_warning). Help > Check for folders other people
+     can change...: check any time. After securing a folder, anything that
+     writes into it (a portable copy's updater, npm updating a CLI there)
+     needs "Run as administrator". The browser version shows a banner.
    UPDATES: M365GUI checks GitHub for a newer version when it starts (Help >
    Check for updates at startup) and asks first. It installs a download only
    if its SHA-256 matches the release notes. Windows: an installed copy

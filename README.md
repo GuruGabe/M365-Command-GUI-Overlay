@@ -239,7 +239,8 @@ ID P1/P2 tenant - the app notes these where they apply.
 
 ### Step 2 - Get M365GUI (prebuilt - no building required)
 Go to the **[Releases](../../releases/latest)** page. Every release has an
-installer and a portable copy for each system (since 0.5):
+installer and a portable copy for each system (since 0.5). **On Windows, use the
+installer** - [here is why](#why-the-installer-setupexe-is-the-safer-choice-on-windows):
 
 | System | Installer | Portable (no install) |
 |--------|-----------|-----------------------|
@@ -267,6 +268,72 @@ installed copy `%LOCALAPPDATA%\M365GUI` (Windows),
 `~/.local/share/M365GUI` (Linux).
 
 Prefer to build it yourself? See [Build from source](#build-from-source).
+
+### Why the installer (Setup.exe) is the safer choice on Windows
+
+**Use `M365GUI-<version>-Setup.exe` on Windows.** A program is only as safe as
+the folder it runs from. `C:\Program Files` can be changed only by
+administrators. Most other folders - especially a folder made at the top of `C:`
+(such as `C:\M365GUI` or `C:\Tools`) or a network share - can be changed by
+**every person who signs in to the computer**.
+
+**Why that matters for M365GUI.** M365GUI runs the CLI for Microsoft 365, which
+signs in to your tenant as **you** - usually a Microsoft 365 administrator. If
+someone else can change the folder M365GUI, the CLI or Node.js runs from, they
+can replace the program, or add a file it loads when it starts (a portable
+M365GUI loads Python from the `_internal` folder next to it). Nothing looks
+different. The next time you - or any other administrator - start it, their code
+runs with **your** Windows rights and **your** Microsoft 365 sign-in. On a
+shared or school computer the "someone" can be any signed-in account,
+including a compromised one.
+
+**Why a folder at the top of `C:` is open to everyone.** Windows lets every
+signed-in user (*Authenticated Users*) make folders in `C:\`, and a folder made
+there gives that whole group permission to **change** everything in it. A
+network share is the same: whoever can write to it can change the program for
+everyone who runs it from there.
+
+| | Setup.exe (installed) | Portable zip |
+|---|---|---|
+| Where the program lives | `C:\Program Files\M365GUI` - only administrators can change it | wherever you unzip it - safe only in a folder only you can change |
+| Settings and logs | each person's own `%LOCALAPPDATA%\M365GUI` | next to the program |
+| Updates | re-runs the new Setup.exe (one administrator prompt), checked against the release's SHA-256 | replaces the files in place |
+| Uninstall | Add/Remove Programs | delete the folder |
+
+Since 0.27 an **elevated** update starts only the Program Files copy - never a
+portable copy in a folder other people could have changed.
+
+**Portable is still fine** in a folder only you can change, such as
+`C:\Users\<you>\M365GUI`, or on a USB drive you keep - not in `C:\M365GUI`,
+another folder made at the top of `C:`, or a shared network folder.
+
+**The CLI and Node.js count too.** `npm install -g` puts the CLI in your own
+profile (`%APPDATA%\npm`) by default, which only you can change, and Node.js's
+installer uses `C:\Program Files\nodejs`. A CLI or Node.js copied into a shared
+folder gets the same warning.
+
+**M365GUI tells you (0.29).** On Windows M365GUI checks, a moment after it
+starts, whether other people can change the folder **M365GUI**, the **m365
+CLI** or **Node.js** runs from. If they can, a window names the folder and the
+group (for example *Authenticated Users*):
+
+- **How to fix...** shows two ways: install it in Program Files (Setup.exe; for
+  the CLI, npm's default folder; for Node.js, its installer), **or** keep the
+  folder and secure it yourself - five `icacls` commands to paste into a Command
+  Prompt opened with *Run as administrator* (**Copy the commands** puts them on
+  the clipboard). They make Administrators the owner, give SYSTEM and
+  Administrators full control and everyone else read-and-run only. Afterwards
+  anything that writes into that folder (a portable copy's updater, npm
+  updating a CLI there) needs *Run as administrator*.
+- **Remind me next time** closes the window.
+- **Don't warn me about these folders** - you accept the risk for these folders;
+  a different folder still warns.
+- **Help > Warn at startup about folders other people can change** turns the
+  warning off (or back on) for good; **Help > Check for folders other people
+  can change...** checks any time.
+
+M365GUI only *reads* folder permissions; it never changes them. The browser
+version shows the same warning as a banner.
 
 ### Step 3 - First launch
 - If the top of the window says `m365: (not found)`, click **Locate m365...**
@@ -308,6 +375,13 @@ Plus a **Custom command** mode that accepts any `m365` command
 
 M365GUI runs real commands against your live Microsoft 365 tenant. It's built to
 be careful, but treat it with respect:
+
+- **Run it from a folder only administrators (or you) can change (0.29).**
+  Anyone who can change the folder M365GUI, the CLI or Node.js runs from can
+  swap in their own program, which then runs with your Microsoft 365
+  administrator sign-in. Use the Setup.exe install; M365GUI warns at startup
+  when a folder is open to other people and shows how to fix it - see
+  [Why the installer](#why-the-installer-setupexe-is-the-safer-choice-on-windows).
 
 - **It can do whatever your `m365` can do.** M365GUI has no permissions of its
   own - give it to people you trust with that level of access, and think about

@@ -45,9 +45,11 @@ import platform
 
 import m365_update             # macOS / Linux updater + What's new (from GAMGUI)
 import m365_setup              # v0.12: the "Set up the CLI" window's facts
+import folder_safety           # v0.29: folders other people can change (shared
+                               # with GAMGUI and Chromebook Toggle)
 
 APP_NAME = "M365GUI"
-APP_VERSION = "0.28"
+APP_VERSION = "0.29"
 
 # GitHub repo that publishes M365GUI releases, and the API endpoint used by
 # the built-in update check. The check only READS this public endpoint.
@@ -393,6 +395,17 @@ class M365Gui(tk.Tk):
         # in the Help menu (saved in m365gui.ini).
         self.check_updates = self._setting("check_updates", "true") == "true"
         self.show_whats_new = self._setting("show_whats_new", "true") == "true"
+        # v0.29 (Gabe 12-10-2026, as GAMGUI 3.13): warn at startup when
+        # M365GUI, the m365 CLI or Node.js runs from a folder other people
+        # who sign in to this computer can change. Off for good: Help menu;
+        # off for the folders found: folder_warning_ignore ('|'-separated
+        # folder_safety.key values - a NEW folder warns again).
+        self.folder_warning = self._setting("folder_warning", "true") != "false"
+        try:
+            ignored = self._setting("folder_warning_ignore", "")
+        except (ValueError, configparser.Error):
+            ignored = ""
+        self.folder_ignore = [k for k in ignored.split("|") if k]
         # v0.19 (Gabe 11-11-2026, as GAMGUI 3.04): 'Install updates
         # automatically' - an update found at startup is installed with NO
         # question where that needs no administrator prompt
@@ -1766,6 +1779,17 @@ class M365Gui(tk.Tk):
         helpm.add_separator()
         helpm.add_command(label="Releases page (all versions)",
                           command=lambda: webbrowser.open(UPDATE_RELEASES_URL))
+        # v0.29 (Windows): folders other people can change - check now, and
+        # the startup warning on / off.
+        if os.name == "nt":
+            helpm.add_separator()
+            helpm.add_command(label="Check for folders other people can change...",
+                              command=lambda: self._check_folders_async(auto=False))
+            self.folder_warning_var = tk.BooleanVar(value=self.folder_warning)
+            helpm.add_checkbutton(
+                label="Warn at startup about folders other people can change",
+                variable=self.folder_warning_var, command=self._toggle_folder_warning)
+            helpm.add_separator()
         helpm.add_command(label="About " + APP_NAME, command=self._show_about)
         bar.add_cascade(label="Help", menu=helpm)
         self.config(menu=bar)
@@ -1940,6 +1964,206 @@ class M365Gui(tk.Tk):
                             APP_NAME + " " + APP_VERSION + "\n\nA graphical front-end "
                             "for the CLI for Microsoft 365.\n" + UPDATE_RELEASES_URL)
 
+    # ---- folders other people can change (v0.29) -------------------------------
+    def _folder_targets(self):
+        # (label, folder, program) for each program M365GUI runs: itself
+        # (the .exe, or M365GUI.py from source), the m365 CLI's wrapper (its
+        # npm folder holds the CLI's code too) and Node.js, which runs it.
+        me = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
+        out = [("M365GUI", app_dir(), me)]
+        cli = self.m365_path or ""
+        if cli and os.path.isabs(cli) and os.path.isfile(cli):
+            out.append(("m365 CLI", os.path.dirname(cli), cli))
+            node = find_node(os.path.dirname(cli))
+            if node and os.path.isabs(node) and os.path.isfile(node):
+                out.append(("Node.js", os.path.dirname(node), node))
+        return out
+
+    def _check_folders_async(self, auto):
+        # Reads the permissions on a background thread (a network folder can
+        # be slow); the UI thread looks for the result every 200 ms (tkinter
+        # must never be called from the worker thread).
+        if os.name != "nt":
+            return
+        targets = self._folder_targets()
+        result = []
+
+        def work():
+            found = []
+            for label, folder, program in targets:
+                finding = folder_safety.check(label, folder, program)
+                if finding:
+                    found.append(finding)
+            result.append(found)
+
+        def wait(tries=0):
+            if result:
+                self._on_folder_check(result[0], targets, auto)
+            elif tries < 300:                     # give up after a minute
+                self.after(200, lambda: wait(tries + 1))
+        threading.Thread(target=work, daemon=True).start()
+        self.after(200, wait)
+
+    def _on_folder_check(self, found, targets, auto):
+        for f in found:
+            self._log("Folder check: " + f["label"] + " (" + (f["program"] or f["folder"])
+                      + ") can be changed by " + ", ".join(f["groups"])
+                      + " - found on " + f["where"])
+        if auto:
+            if not self.folder_warning:
+                return
+            shown = [f for f in found if folder_safety.key(f["folder"]) not in self.folder_ignore]
+            if shown:
+                self._folder_window(shown, auto=True)
+            return
+        if not found:
+            messagebox.showinfo(
+                APP_NAME + " - Folders",
+                "No problem found: only administrators (or you alone) can change "
+                "the folders these programs run from:\n\n"
+                + "\n".join("  " + label + ": " + program for label, _f, program in targets))
+            return
+        self._folder_window(found, auto=False)
+
+    def _folder_window(self, found, auto):
+        # The warning. auto=True (startup): Remind me next time / Don't warn
+        # me about these folders. auto=False (Help menu): Close, and "Warn me
+        # again" for folders the person chose not to be warned about.
+        palette = DARK_PALETTE if self.dark_mode else LIGHT_PALETTE
+        win = tk.Toplevel(self)
+        win.title(APP_NAME + " - A folder other people can change")
+        win.configure(bg=palette["bg"])
+        win.transient(self)
+        win.geometry("760x400")
+        box = scrolledtext.ScrolledText(win, wrap="word", width=90, height=16)
+        box.configure(bg=palette["entry_bg"], fg=palette["fg"],
+                      insertbackground=palette["fg"])
+        box.pack(fill="both", expand=True, padx=8, pady=(8, 4))
+        box.insert("1.0",
+                   "Other people who sign in to this computer can change the folder "
+                   "these programs run from:\n\n" + folder_safety.describe(found)
+                   + "\n\nAny of them could put their own program in its place. The "
+                   "next time you open it, their program would run as YOU - with "
+                   "your Microsoft 365 administrator sign-in.\n\nHow to fix... "
+                   "shows two ways: install it in C:\\Program Files (which only "
+                   "administrators can change), or secure the folder yourself with "
+                   "a few commands.\n\nIf you accept the risk: 'Don't warn me about "
+                   "these folders' (a different folder still warns), or turn the "
+                   "warning off for good with Help > Warn at startup about folders "
+                   "other people can change.")
+        box.configure(state="disabled")
+        buttons = ttk.Frame(win)
+        buttons.pack(fill="x", padx=8, pady=(0, 8))
+        ttk.Button(buttons, text="How to fix...",
+                   command=lambda: self._folder_fix_window(found)).pack(side="left")
+        if auto:
+            def ignore():
+                for f in found:
+                    k = folder_safety.key(f["folder"])
+                    if k not in self.folder_ignore:
+                        self.folder_ignore.append(k)
+                self._save_folder_ignore()
+                win.destroy()
+            ttk.Button(buttons, text="Remind me next time",
+                       command=win.destroy).pack(side="right")
+            ttk.Button(buttons, text="Don't warn me about these folders",
+                       command=ignore).pack(side="right", padx=(0, 8))
+        else:
+            ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right")
+            quiet = [f for f in found if folder_safety.key(f["folder"]) in self.folder_ignore]
+            if quiet or not self.folder_warning:
+                def again():
+                    keys = [folder_safety.key(f["folder"]) for f in found]
+                    self.folder_ignore = [k for k in self.folder_ignore if k not in keys]
+                    self._save_folder_ignore()
+                    if not self.folder_warning:
+                        self.folder_warning_var.set(True)
+                        self._toggle_folder_warning()
+                    win.destroy()
+                ttk.Button(buttons, text="Warn me about these at startup again",
+                           command=again).pack(side="right", padx=(0, 8))
+
+    def _folder_fix_text(self, found):
+        # folder_safety.fix_text with M365GUI's own advice for each program.
+        hints, notes = {}, {}
+        if getattr(sys, "frozen", False):
+            reg = registry_exe_install()
+            location = (reg or {}).get("location", "")
+            if location and not _same_path(location, app_dir()):
+                hints["M365GUI"] = ("M365GUI is already installed in " + location
+                                    + " (Setup.exe). Use that copy (Start menu) and "
+                                    "delete this one: " + app_dir() + " - and any "
+                                    "shortcuts to it.")
+            else:
+                hints["M365GUI"] = ("download M365GUI-" + APP_VERSION + "-Setup.exe "
+                                    "from the Releases page (button below) and run it. "
+                                    "It installs M365GUI in C:\\Program Files\\M365GUI, "
+                                    "which only administrators can change, and later "
+                                    "updates go there too. Then delete this copy ("
+                                    + app_dir() + ") and any shortcuts to it.")
+                if _same_path(DATA_DIR, app_dir()):
+                    hints["M365GUI"] += (" To keep your settings, copy m365gui.ini from "
+                                         "this folder to %LOCALAPPDATA%\\M365GUI first.")
+        hints["m365 CLI"] = ("install the CLI with npm's own default folder - in your "
+                             "profile (%APPDATA%\\npm), which only you can change: "
+                             "Settings > Set up the CLI, then Settings > Locate m365...")
+        hints["Node.js"] = ("reinstall Node.js with its own installer (Settings > Set "
+                            "up the CLI uses winget). It installs in C:\\Program "
+                            "Files\\nodejs, which only administrators can change.")
+        writes = ("Only administrators can change a secured folder. Anything that "
+                  "writes into it then needs 'Run as administrator' (or a different "
+                  "folder):\n"
+                  "  - the in-app updater of a portable M365GUI copy kept there;\n"
+                  "  - npm updating a CLI installed there;\n"
+                  "  - scripts that save logs or files there.\n"
+                  "A portable M365GUI keeps its settings next to it; once it cannot\n"
+                  "write there, it keeps them in %LOCALAPPDATA%\\M365GUI instead - copy\n"
+                  "m365gui.ini there first to keep them.")
+        closing = ("Check again any time: Help > Check for folders other people can "
+                   "change... If you accept the risk, turn the startup warning off "
+                   "there too.")
+        return folder_safety.fix_text(APP_NAME, found, hints, writes, notes, closing)
+
+    def _folder_fix_window(self, found):
+        palette = DARK_PALETTE if self.dark_mode else LIGHT_PALETTE
+        win = tk.Toplevel(self)
+        win.title(APP_NAME + " - How to fix a folder other people can change")
+        win.configure(bg=palette["bg"])
+        win.transient(self)
+        win.geometry("900x600")
+        box = scrolledtext.ScrolledText(win, wrap="none", width=110, height=32,
+                                        font=("Consolas", 10))
+        box.configure(bg=palette["entry_bg"], fg=palette["fg"],
+                      insertbackground=palette["fg"])
+        box.pack(fill="both", expand=True, padx=8, pady=(8, 4))
+        box.insert("1.0", self._folder_fix_text(found))
+        box.configure(state="disabled")
+        buttons = ttk.Frame(win)
+        buttons.pack(fill="x", padx=8, pady=(0, 8))
+
+        def copy():
+            self.clipboard_clear()
+            self.clipboard_append(folder_safety.all_commands(found))
+            messagebox.showinfo(APP_NAME, "The commands are on the clipboard. Paste "
+                                "them into Command Prompt opened with 'Run as "
+                                "administrator'.", parent=win)
+        ttk.Button(buttons, text="Copy the commands", command=copy).pack(side="left")
+        ttk.Button(buttons, text="Releases page (Setup.exe)",
+                   command=lambda: webbrowser.open(UPDATE_RELEASES_URL)).pack(
+                       side="left", padx=(8, 0))
+        ttk.Button(buttons, text="Close", command=win.destroy).pack(side="right")
+
+    def _save_folder_ignore(self):
+        # '%' doubled: m365gui.ini is read with interpolation, where a single
+        # '%' in a folder name would make the whole file unreadable.
+        self._save_setting("folder_warning_ignore",
+                           "|".join(self.folder_ignore).replace("%", "%%"))
+
+    def _toggle_folder_warning(self):
+        # Help > Warn at startup about folders other people can change.
+        self.folder_warning = bool(self.folder_warning_var.get())
+        self._save_setting("folder_warning", "true" if self.folder_warning else "false")
+
     def _startup_checks(self):
         # Once, shortly after the window opens: What's new (if this copy was
         # just updated), then the silent update check.
@@ -1947,6 +2171,9 @@ class M365Gui(tk.Tk):
         self._check_silent_update_result()           # v0.19
         if self.check_updates:
             self._check_updates_async(True)
+        # v0.29: a folder other people can change? (Windows)
+        if os.name == "nt" and self.folder_warning:
+            self.after(1000, lambda: self._check_folders_async(auto=True))
 
     def _maybe_show_whats_new(self):
         # The version that last ran is kept in m365gui.ini. A first run just

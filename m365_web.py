@@ -82,6 +82,7 @@ import M365GUI as app          # noqa: E402
 import m365_catalog as cat     # noqa: E402
 import m365_workflows as wf    # noqa: E402
 import m365_setup              # noqa: E402  (v0.12: Set up the CLI)
+import folder_safety           # noqa: E402  (v0.29: folders other people can change)
 
 PORT = int(os.environ.get("PORT", "8080"))
 SESSION_TOKEN = secrets.token_urlsafe(32)
@@ -731,6 +732,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(200, api_status())
         elif url.path == "/api/setup":                          # v0.12
             self._send(200, api_setup())
+        elif url.path == "/api/foldersafety":                   # v0.29
+            self._send(200, folder_safety_info())
         elif url.path == "/api/job":
             try:
                 since = int((query.get("since") or ["0"])[0])
@@ -991,9 +994,66 @@ $("pickcancel").onclick=()=>$("pickdlg").close();
 $("fav").onclick=()=>{if(!CUR||CUR.custom)return;let f=store("m365web.fav");f=f.includes(CUR.t.key)?f.filter(k=>k!==CUR.t.key):f.concat([CUR.t.key]);store("m365web.fav",f);openTask(CUR.sec,CUR.t)};
 $("acct").onclick=refreshAcct;$("conn").onchange=switchConn;
 $("setupbtn").onclick=()=>showSetup("");$("setupcheck").onclick=()=>showSetup("");$("setupclose").onclick=()=>$("setupdlg").close();
-(async()=>{SECTIONS=await getj("/api/tasks");drawTree();refreshAcct()})();
+// v0.29: a banner when M365GUI, the m365 CLI or Node.js runs from a folder
+// other people who sign in to this computer can change. "Do not warn me
+// about these folders" is remembered in this browser (a different folder
+// still warns).
+async function folderCheck(){
+  let r;try{r=await getj("/api/foldersafety");}catch(e){return;}
+  if(!r.found||!r.found.length)return;
+  let quiet=[];try{quiet=JSON.parse(localStorage.getItem("m365web.folderIgnore")||"[]");}catch(e){}
+  if(r.found.every(f=>quiet.includes(f.key)))return;
+  const b=document.createElement("div");b.id="folderwarn";
+  b.style.cssText="padding:8px 12px;border-bottom:1px solid var(--line);color:var(--bad)";
+  b.innerHTML="<b>Other people who sign in to this computer can change the folder these programs run from.</b> "+
+    "Any of them could put their own program in its place, and it would run as you.<pre>"+esc(r.text)+"</pre>"+
+    '<button id="fwfix">How to fix</button> <button id="fwcopy">Copy the commands</button> <button id="fwquiet">Do not warn me about these folders</button> <button id="fwclose">Remind me next time</button>'+
+    '<pre id="fwtext" style="display:none;white-space:pre;color:var(--fg)"></pre>';
+  document.querySelector("header").after(b);
+  $("fwtext").textContent=r.fix;
+  $("fwfix").onclick=()=>{const t=$("fwtext");t.style.display=t.style.display==="none"?"block":"none";};
+  $("fwcopy").onclick=async()=>{try{await navigator.clipboard.writeText(r.commands);alert("Copied. Paste into Command Prompt opened with Run as administrator.");}catch(e){alert("Copy failed - select the commands under How to fix and copy them.");}};
+  $("fwquiet").onclick=()=>{for(const f of r.found)if(!quiet.includes(f.key))quiet.push(f.key);localStorage.setItem("m365web.folderIgnore",JSON.stringify(quiet));b.remove();};
+  $("fwclose").onclick=()=>b.remove();
+}
+(async()=>{SECTIONS=await getj("/api/tasks");drawTree();refreshAcct();folderCheck()})();
 </script></body></html>
 """
+
+
+def folder_safety_info():
+    # v0.29: M365GUI's browser version (this .py file), the m365 CLI or
+    # Node.js in a folder other people who sign in to this computer can
+    # change? Windows only; elsewhere nothing is found.
+    targets = [("M365GUI (browser)", os.path.dirname(os.path.abspath(__file__)),
+                os.path.abspath(__file__))]
+    if M365_PATH and os.path.isabs(M365_PATH) and os.path.isfile(M365_PATH):
+        targets.append(("m365 CLI", os.path.dirname(M365_PATH), M365_PATH))
+        node = app.find_node(os.path.dirname(M365_PATH))
+        if node and os.path.isabs(node) and os.path.isfile(node):
+            targets.append(("Node.js", os.path.dirname(node), node))
+    found = []
+    for label, folder, program in targets:
+        finding = folder_safety.check(label, folder, program)
+        if finding:
+            finding["key"] = folder_safety.key(finding["folder"])
+            found.append(finding)
+    if not found:
+        return {"found": []}
+    hints = {"M365GUI (browser)": ("keep the M365GUI source (m365_web.py and the files "
+                                   "next to it) in a folder only you or administrators "
+                                   "can change - for example a folder in your profile."),
+             "m365 CLI": ("install the CLI in npm's own default folder (%APPDATA%\\npm, "
+                          "in your profile)."),
+             "Node.js": ("reinstall Node.js with its own installer (C:\\Program "
+                         "Files\\nodejs).")}
+    writes = ("Only administrators can change a secured folder. Anything that writes "
+              "into it then needs 'Run as administrator' (or a different folder): npm "
+              "updating a CLI installed there, scripts that save files there.")
+    text = folder_safety.fix_text("M365GUI", found, hints, writes, None,
+                                  "Reload this page to check again.")
+    return {"found": found, "text": folder_safety.describe(found), "fix": text,
+            "commands": folder_safety.all_commands(found)}
 
 
 def main():

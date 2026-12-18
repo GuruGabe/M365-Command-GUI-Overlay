@@ -177,6 +177,14 @@
   "m365 (not found)"         - The engine isn't installed/located. See Part 2,
                                or click Locate m365.
 
+  "A folder other people can change"
+                             - M365GUI (or the engine) is in a folder other
+                               people who sign in to this computer could
+                               change - they could swap in a program of their
+                               own. Tell IT; "How to fix..." in that window
+                               shows them what to do. "Remind me next time"
+                               closes it for now.
+
   "Error: [object Object]"   - The engine hit an error but displayed it poorly.
                                Copy the command, open "Custom command", paste it
                                with " --debug" added on the end, and Run - that
