@@ -837,7 +837,7 @@ dialog select{height:220px} .note{color:var(--muted);font-size:13px}
 </style></head><body>
 <header><b>M365GUI __VERSION__</b><span id="acct">Signed in as: (checking...)</span>
 <label for="conn" style="margin:0;font-weight:normal">Connection:</label><select id="conn" style="width:auto;max-width:360px"></select>
-<button id="setupbtn">Set up the CLI...</button></header>
+<button id="setupbtn">Set up the CLI...</button><a href="https://github.com/GuruGabe/M365-Command-GUI-Overlay/wiki" target="_blank" rel="noopener noreferrer">Manual</a></header>
 <main><nav><input id="q" type="text" placeholder="Search tasks..." aria-label="Search tasks"><div id="tree"></div></nav>
 <section><h3 id="title">Select a task on the left.</h3><div id="desc"></div><div id="form"></div>
 <div id="previewbox"><label>Command preview</label><pre id="preview"></pre></div>

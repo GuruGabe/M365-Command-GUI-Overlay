@@ -49,13 +49,17 @@ import folder_safety           # v0.29: folders other people can change (shared
                                # with GAMGUI and Chromebook Toggle)
 
 APP_NAME = "M365GUI"
-APP_VERSION = "0.29"
+APP_VERSION = "0.30"
 
 # GitHub repo that publishes M365GUI releases, and the API endpoint used by
 # the built-in update check. The check only READS this public endpoint.
 UPDATE_REPO = "GuruGabe/M365-Command-GUI-Overlay"
 UPDATE_API_URL = "https://api.github.com/repos/" + UPDATE_REPO + "/releases/latest"
 UPDATE_RELEASES_URL = "https://github.com/" + UPDATE_REPO + "/releases/latest"
+# v0.30: the manual - the GitHub wiki, and the same text as one PDF
+# (Help > Manual / Manual as PDF, and the browser version's Manual link).
+MANUAL_URL = "https://github.com/" + UPDATE_REPO + "/wiki"
+MANUAL_PDF_URL = MANUAL_URL + "/" + APP_NAME + "-Manual.pdf"
 
 # =============================================================================
 # SECTION: Locating the m365 CLI and M365GUI's own folders
@@ -1761,6 +1765,10 @@ class M365Gui(tk.Tk):
                                  command=self._toggle_dark)
         bar.add_cascade(label="Settings", menu=settings)
         helpm = tk.Menu(bar, tearoff=0)
+        # v0.30: the manual first - what most people open the Help menu for.
+        helpm.add_command(label="Manual", command=lambda: self._open_manual(pdf=False))
+        helpm.add_command(label="Manual as PDF", command=lambda: self._open_manual(pdf=True))
+        helpm.add_separator()
         helpm.add_command(label="Check for updates now",
                           command=lambda: self._check_updates_async(False))
         self.check_updates_var = tk.BooleanVar(value=self.check_updates)
@@ -1958,6 +1966,21 @@ class M365Gui(tk.Tk):
     def _toggle_whats_new(self):
         self.show_whats_new = bool(self.whats_new_var.get())
         self._save_setting("show_whats_new", "true" if self.show_whats_new else "false")
+
+    def _open_manual(self, pdf=False):
+        # v0.30: Help > Manual and Help > Manual as PDF. The manual is the
+        # program's GitHub wiki; the PDF is the same text in one file, for
+        # printing or reading offline. Both open in the default web browser.
+        url = MANUAL_PDF_URL if pdf else MANUAL_URL
+        try:
+            opened = webbrowser.open(url)
+        except Exception:                     # no usable browser at all
+            opened = False
+        if not opened:
+            # No browser could be started (for example on a computer without
+            # a desktop session): show the address so it can be copied.
+            messagebox.showinfo(APP_NAME, "Open this address in a web browser:\n\n" + url,
+                                parent=self)
 
     def _show_about(self):
         messagebox.showinfo("About " + APP_NAME,
