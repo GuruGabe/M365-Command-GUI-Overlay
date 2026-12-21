@@ -16,6 +16,9 @@ Microsoft-world counterpart to [GAMGUI](https://github.com/GuruGabe/GAM-GUI-Over
 ![Python](https://img.shields.io/badge/python-3.10%2B-green)
 ![Dependencies](https://img.shields.io/badge/dependencies-none%20(standard%20library)-brightgreen)
 
+**Manual:** [read it online](https://github.com/GuruGabe/M365-Command-GUI-Overlay/wiki) or [download it as a PDF](https://github.com/GuruGabe/M365-Command-GUI-Overlay/wiki/M365GUI-Manual.pdf) -
+installation, every window, step-by-step guides and every task explained.
+
 ![M365GUI main window](screenshot.png)
 
 ---
