@@ -33,9 +33,9 @@ EXPECT = {
     "Office 365 CDN policies": (SP, {"type": "Private"},
         ["spo", "cdn", "policy", "list", "--cdnType", "Private", "--output", "text"]),
     "Solutions in an environment": (PP, {"env": "Default-1234"},
-        ["pp", "solution", "list", "--environmentName", "Default-1234", "--output", "text"]),
+        ["pp", "solution", "list", "--environmentName", "Default-1234", "--asAdmin", "--output", "text"]),
     "Dataverse tables in an environment": (PP, {"env": "Default-1234"},
-        ["pp", "dataverse", "table", "list", "--environmentName", "Default-1234", "--output", "text"]),
+        ["pp", "dataverse", "table", "list", "--environmentName", "Default-1234", "--asAdmin", "--output", "text"]),
 }
 for name, (section, values, want) in EXPECT.items():
     found = [t for t in c.TASKS.get(section, []) if t["name"] == name]

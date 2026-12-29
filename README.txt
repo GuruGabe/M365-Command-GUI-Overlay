@@ -6,8 +6,8 @@
 1. WHAT THIS PROGRAM DOES
    M365GUI is a point-and-click front end for the CLI for Microsoft 365 (the
    "m365" command), the command-line tool for Microsoft 365 and Microsoft Entra
-   ID administration (https://pnp.github.io/cli-microsoft365/). It presents 249
-   admin tasks as fill-in forms across 14 sections (v0.24): OneDrive, Users (Entra ID),
+   ID administration (https://pnp.github.io/cli-microsoft365/). It presents 263
+   admin tasks as fill-in forms across 14 sections (v0.32): OneDrive, Users (Entra ID),
    Groups, Licenses, Teams / M365 Groups, SharePoint, Roles and admin units,
    Service health and security, Outlook, Planner, Reports, Security, Power
    Platform and Diagnostics
@@ -220,6 +220,21 @@
    or saved. One check per file (up to 2,000 per run), so a big library
    takes a while; Stop ends it after the current file.
 
+   REMOVE SHARING LINKS FROM THE FILES IN A FOLDER (SharePoint, v0.31):
+   runs the check above and saves its list (shared-links.csv), then ASKS.
+   Nothing is removed on No. On Yes it removes the links from each file -
+   by default only 'anyone with the link' links - and reads each file again
+   (links-removed.csv lists every file and the result). The files are never
+   touched. A removed link cannot be put back; a new one has to be made and
+   sent. A link that is STILL THERE usually belongs to the folder the file is
+   in: use "Remove 'anyone' links from a folder". Needs edit access to the
+   site.
+
+   TEAM SETTINGS TASKS (Teams / M365 Groups, v0.31): what guests and members
+   can do, message settings, GIFs / stickers / memes, private or public.
+   Pick... finds the Team by name and fills in its ID. A box left blank
+   stays as it is.
+
    MOVE A USER'S ONEDRIVE FILES TO A TEAM OR SHAREPOINT SITE (OneDrive
    section, v0.15): the Microsoft version of a Google Shared Drive is a
    Team's (SharePoint site's) document library. Fill in the person and
@@ -306,10 +321,11 @@
                                Build-EXE.bat.
 
 7. KNOWN LIMITATIONS
-   - The 118 built-in forms cover everyday Entra/M365 tasks, not every m365
+   - The built-in forms cover everyday Entra/M365 tasks, not every m365
      command - that is what Custom command mode is for.
-   - No Exchange Online (email) tasks yet; the command names need confirming on
-     the target CLI build.
+   - No mail forwarding or shared mailbox tasks: the CLI has no commands for
+     them. The Outlook section covers automatic replies, calendars, mail
+     folders and rooms.
    - Commands are executed as an editable preview; treat it like a terminal.
    - English only.
 ================================================================================

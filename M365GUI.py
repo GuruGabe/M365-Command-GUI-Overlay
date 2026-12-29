@@ -49,7 +49,7 @@ import folder_safety           # v0.29: folders other people can change (shared
                                # with GAMGUI and Chromebook Toggle)
 
 APP_NAME = "M365GUI"
-APP_VERSION = "0.30"
+APP_VERSION = "0.32"
 
 # GitHub repo that publishes M365GUI releases, and the API endpoint used by
 # the built-in update check. The check only READS this public endpoint.
@@ -216,6 +216,7 @@ def build_invocation(exe, argv):
     # starts with '#!/usr/bin/env node', which fails in a Mac app started
     # from Finder - no Terminal PATH), so follow the link and start node
     # ourselves there too.
+    argv = join_dash_values(argv)                    # v0.31
     folder = os.path.dirname(exe)
     script = os.path.join(folder, CLI_SCRIPT)
     real = os.path.realpath(exe)
@@ -304,6 +305,7 @@ def account_text(m365_path, run):
 # like GAMGUI). These names are re-exported here: the tests and older code
 # use them as M365GUI.<name>.
 from m365_catalog import (T, F, TRANSFER_ACCESS_REMOVE, TRANSFER_ACCESS_KEEP,
+                          join_dash_values, split_command,                  # v0.31
                           TASKS, WORKFLOW_PLANS, quote_if_needed, build_command,
                           task_key, find_task, task_matches, picker_kind,
                           user_search_commands, people_choices, GROUP_LIST_COMMAND,
@@ -311,13 +313,14 @@ from m365_catalog import (T, F, TRANSFER_ACCESS_REMOVE, TRANSFER_ACCESS_KEEP,
                           with_output_format, dropdown_start, FORM_VALUE,
                           bulk_available, bulk_guess_column, bulk_plan, script_text,
                           redact_secrets, CONNECTION_LIST_COMMAND, connection_choices,
-                          connection_use_command, changes_connection)
+                          connection_use_command, changes_connection,
+                          TEAM_LIST_COMMAND, team_choices)
 from m365_workflows import (BAD_FOLDER_CHARS, parse_json, onedrive_paths,
                             default_transfer_folder, size_text, transfer_onedrive,
                             staff_handoff, compromised_response, COMPROMISED_NEXT_STEPS,
                             remove_all_guests, admin_roles, shared_links,
                             conditional_access, move_to_site, team_settings,
-                            power_platform)
+                            power_platform, remove_links, external_users)
 
 def random_password(length=16):
     # A new password for a compromised account: letters, digits and symbols
@@ -623,12 +626,18 @@ class M365Gui(tk.Tk):
                 elif name == "move_to_site":      # v0.15: asks once before moving
                     move_to_site(self._capture, self.output_queue.put, self._ask_yesno,
                                  lambda: self.workflow_cancel, values, RECORDS_DIR)
+                elif name == "remove_links":      # v0.31: asks once before removing
+                    remove_links(self._capture, self.output_queue.put, self._ask_yesno,
+                                 lambda: self.workflow_cancel, values, RECORDS_DIR)
                 elif name == "admin_roles":
                     admin_roles(self._capture, self.output_queue.put,
                                 lambda: self.workflow_cancel, values, RECORDS_DIR)
                 elif name == "shared_links":
                     shared_links(self._capture, self.output_queue.put,
                                  lambda: self.workflow_cancel, values, RECORDS_DIR)
+                elif name == "external_users":    # v0.32: read-only, asks nothing
+                    external_users(self._capture, self.output_queue.put,
+                                   lambda: self.workflow_cancel, values, RECORDS_DIR)
                 elif name == "team_settings":     # v0.15: read-only, asks nothing
                     team_settings(self._capture, self.output_queue.put,
                                   lambda: self.workflow_cancel, values, RECORDS_DIR)
@@ -770,8 +779,9 @@ class M365Gui(tk.Tk):
                 return
             if task["destructive"] and not messagebox.askyesno(
                     APP_NAME + " - CONFIRM", "This makes a change or deletes data, once per "
-                    "row - %d row(s).\n\nFirst row:\nm365 %s\n\nAre you sure?"
-                    % (len(steps), " ".join(quote_if_needed(a) for a in steps[0][1])), parent=win):
+                    "row - %d row(s).\n\nFirst row:\nm365 %s\n\n%sAre you sure?"
+                    % (len(steps), " ".join(quote_if_needed(a) for a in steps[0][1]),
+                       task["warning"] + "\n\n" if task.get("warning") else ""), parent=win):
                 return
             win.destroy()
             self._run_bulk(task, steps, path_var.get().strip())
@@ -870,6 +880,12 @@ class M365Gui(tk.Tk):
                          if all(w in (label + " " + name).lower() for w in words)]
                 show(found, "%d connection(s)" % len(found))
                 return
+            if kind == "team":                # v0.31: the box gets the Team's ID
+                if "teams" not in loaded:
+                    return                  # still loading; shown when it arrives
+                found = team_choices(loaded["teams"], text.get())
+                show(found, "%d Team(s)" % len(found))
+                return
             if kind == "group":
                 if self._group_cache is None:
                     return                  # still loading; shown when it arrives
@@ -938,6 +954,19 @@ class M365Gui(tk.Tk):
                     note = "Could not list the connections: " + " ".join(out.split())[:120]
                     self.output_queue.put(lambda: show([], note))
             threading.Thread(target=load_connections, daemon=True).start()
+        elif kind == "team":
+            status.config(text="Loading the Teams...")
+
+            def load_teams():
+                rc, out = self._quiet_run(TEAM_LIST_COMMAND, timeout=300)
+                data = parse_json(out) if rc == 0 else None
+                if isinstance(data, list):
+                    loaded["teams"] = data
+                    self.output_queue.put(search)
+                else:
+                    note = "Could not load the Teams: " + " ".join(out.split())[:120]
+                    self.output_queue.put(lambda: show([], note))
+            threading.Thread(target=load_teams, daemon=True).start()
         else:
             search()
 
@@ -1147,8 +1176,7 @@ class M365Gui(tk.Tk):
         else:
             s = command_text
             if s.lower().startswith("m365 "): s = s[5:]
-            argv = [a[1:-1] if a.startswith('"') and a.endswith('"') else a
-                    for a in re.findall(r'"[^"]*"|\S+', s)]
+            argv = split_command(s)                  # v0.31
         return (command_text, argv) if argv else None
 
     def _save_script(self):
@@ -1199,6 +1227,8 @@ class M365Gui(tk.Tk):
                                                                         "conditional_access",
                                                                         "move_to_site",
                                                                         "team_settings",
+                                                                        "remove_links",
+                                                                        "external_users",
                                                                         "power_platform"):
             self._run_record_workflow(self.current_task["workflow"]); return
 
@@ -1231,7 +1261,8 @@ class M365Gui(tk.Tk):
 
         if self.current_task and self.current_task["destructive"]:
             if not messagebox.askyesno(APP_NAME + " - CONFIRM",
-                    "This makes a change or deletes data:\n\n" + command_text + "\n\nAre you sure?"):
+                    "This makes a change or deletes data:\n\n" + command_text + "\n\n"
+                    + (self.current_task.get("warning") + "\n\n" if self.current_task.get("warning") else "") + "Are you sure?"):
                 return
 
         # v0.6 "Save results to" a file: the CLI writes CSV / JSON itself.
@@ -1267,10 +1298,12 @@ class M365Gui(tk.Tk):
                 # v0.12: the last lines, to tell a sign-in problem (Set up the CLI).
                 recent = []
                 unknown = ""
+                printed = False                              # v0.32: see empty_note
                 if save_to:
                     # Collected, then written only if the command worked - an
                     # error message must not end up in the CSV / JSON file.
-                    text = proc.stdout.read()
+                    text = m365_setup.output_text(proc)      # v0.31
+                    printed = bool(text.strip())
                     proc.wait()
                     # 0.19: an unknown command exits 0 with a help screen.
                     unknown = m365_setup.unknown_command_note(text[:2000])
@@ -1280,21 +1313,22 @@ class M365Gui(tk.Tk):
                         self.output_queue.put(text)
                         recent.append(text[-20000:])
                 else:
-                    for line in proc.stdout:
+                    for line in m365_setup.output_lines(proc):     # v0.31
                         if not recent and not unknown:
                             unknown = m365_setup.unknown_command_note(line)
                         if not unknown:
                             self.output_queue.put(line)
+                        printed = printed or bool(line.strip())
                         recent.append(line)
                         del recent[:-200]
                 proc.wait()
                 if unknown:
                     self.output_queue.put("\n" + unknown + "\n")
                     self._log("UNKNOWN COMMAND: " + m365_setup.unknown_command(unknown))
-                elif proc.returncode != 0 and m365_setup.cli_part_missing("".join(recent)):
-                    # v0.26: the CLI cannot sign in at all - say how to fix it.
+                elif proc.returncode != 0 and m365_setup.failure_note("".join(recent)):
+                    # v0.26 / v0.32: say what to do about it, when M365GUI knows.
                     self.output_queue.put("\n[exit code %d]\n%s\n" % (
-                        proc.returncode, m365_setup.cli_part_missing_note("".join(recent))))
+                        proc.returncode, m365_setup.failure_note("".join(recent))))
                 elif proc.returncode != 0:
                     self.output_queue.put(
                         "\n[exit code %d]  Tip: if the error is unclear (m365 "
@@ -1304,7 +1338,8 @@ class M365Gui(tk.Tk):
                     if m365_setup.setup_can_fix("".join(recent)):
                         self.output_queue.put(self._offer_setup)
                 else:
-                    self.output_queue.put("\n[exit code 0]\n")
+                    note = m365_setup.empty_note(argv, printed)
+                    self.output_queue.put(note + "\n[exit code 0]\n")
             except Exception as exc:
                 self.output_queue.put("ERROR: " + str(exc) + "\n")
             finally:
@@ -1325,7 +1360,7 @@ class M365Gui(tk.Tk):
         except (OSError, ValueError) as exc:
             return 1, str(exc)
         self.running_proc = proc
-        out = proc.stdout.read()
+        out = m365_setup.output_text(proc)           # v0.31
         proc.wait(); self.running_proc = None
         return proc.returncode, out
 

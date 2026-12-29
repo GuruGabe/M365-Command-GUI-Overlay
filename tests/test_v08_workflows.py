@@ -115,6 +115,50 @@ check(not fake.calls and "Nothing to do" in out, "all steps No is refused")
 res, fake, out, asked = handoff({"autoreply": "Yes", "reply": "Gone"}, fail=("mailbox settings",))
 check(not res["ok"] and "FAILED  Set an automatic reply" in out and idx(fake.calls, "session", "revoke") >= 0,
       "a failed step (no rights to the mailbox) is reported and the others still run")
+# v0.32: a list Microsoft did not give is not "none", and licenses wait for the files.
+both = {"groups": "Yes", "licenses": "Yes"}
+
+
+def step(res, name):
+    with open(os.path.join(res["folder"], "steps.csv"), encoding="utf-8") as f:
+        return [r[1] for r in csv.reader(f) if r[0] == name]
+
+
+res, fake, out, asked = handoff(both, fail=("groupmembership",))
+with open(os.path.join(res["folder"], "groups-before.json"), encoding="utf-8") as f:
+    record = json.load(f)
+check(not res["ok"] and "STILL in every group" in out and step(res, "Remove from every group") == ["NOT RUN"]
+      and "could not be read" in record, "groups that could not be read: says so, in the record too")
+res, fake, out, asked = handoff(both, fail=("license list",))
+check(not res["ok"] and step(res, "Remove licenses") == ["NOT RUN"] and "they had none" not in out
+      and idx(fake.calls, "license", "remove") < 0, "licenses that could not be read are not called 'none'")
+res, fake, out, asked = handoff(both, fail=("spo file copy",))
+check(not res["ok"] and step(res, "Copy OneDrive files") == ["FAILED"] and step(res, "Remove licenses") == ["NOT RUN"]
+      and idx(fake.calls, "license", "remove") < 0 and idx(fake.calls, "member", "remove") >= 0,
+      "files not copied: the licenses stay, the groups are still removed")
+real_copy = w.transfer_onedrive
+for why, runs in (("X's OneDrive is empty - nothing to copy.", True), ("X has no OneDrive yet - it is", True),
+                  ("Canceled - nothing was copied.", False)):
+    w.transfer_onedrive = lambda *a, **k: {"ok": False, "error": why, "copied": 0, "failed": 0}
+    res, fake, out, asked = handoff(both)
+    check((idx(fake.calls, "license", "remove") >= 0) == runs and res["ok"] == runs,
+          "copy says '%s': licenses %s" % (why, "are removed" if runs else "stay"))
+w.transfer_onedrive = real_copy
+real_call = Fake.__call__
+
+
+def lost(self, argv):                            # the copy says OK, but the new folder is empty
+    if argv[:3] == ["spo", "file", "list"] and "boss_" in " ".join(argv):
+        self.calls.append(list(argv))
+        return 0, "[]"
+    return real_call(self, argv)
+
+
+Fake.__call__ = lost
+res, fake, out, asked = handoff(both)
+Fake.__call__ = real_call
+check(not res["ok"] and "only 0 of 1 files are in the new folder" in out and step(res, "Remove licenses") == ["NOT RUN"]
+      and idx(fake.calls, "license", "remove") < 0, "files that did not arrive: NOT COMPLETE, and the licenses stay")
 res, fake, out, asked = handoff({"groups": "Yes", "copy": "No"}, cancel_at="--accountEnabled")
 check(not any(c[:4] == ["entra", "group", "member", "remove"] for c in fake.calls) and "Stopped" in out,
       "Stop ends it after the current step")
@@ -150,6 +194,40 @@ w.compromised_response(fake, lambda t: None, lambda q: True, lambda: False,
                        {"email": LEAVER, "block": "Yes", "signout": "Yes", "password": "Yes"},
                        base, lambda title, secret: shown.append(secret), lambda: PASSWORD)
 check(shown == [], "a password that could not be set is never shown")
+# ---- v0.32: temporary access that could not be taken back is a failed step -------------
+res, fake, text, asked = handoff({}, fail=("admin remove",))
+steps_csv = open(os.path.join(res["folder"], "steps.csv"), encoding="utf-8").read()
+check(not res["ok"] and "Remove your temporary access,FAILED" in steps_csv and "COULD NOT remove" in text,
+      "hand-off: access that stays is in steps.csv and in the count")
+res, fake, text, asked = handoff({})
+check(res["ok"] and "temporary access,FAILED" not in open(os.path.join(res["folder"], "steps.csv"),
+      encoding="utf-8").read(), "hand-off: access taken back = no such step")
+# ---- v0.32: an account that is not locked is said loudly -----------------------------
+def respond(fail=(), stop_after=None, block="Yes"):
+    fake, out = Fake(fail=fail), []
+    res = w.compromised_response(
+        fake, out.append, lambda q: True,
+        lambda: stop_after is not None and any(stop_after in " ".join(c) for c in fake.calls),
+        {"email": LEAVER, "block": block, "signout": block, "password": block}, base,
+        lambda title, secret: None, lambda: PASSWORD)
+    steps = open(os.path.join(res["folder"], "NEXT-STEPS.txt"), encoding="utf-8").read()
+    return res, "".join(out), steps
+res, text, steps = respond()
+check(res["ok"] and "ATTENTION" not in text + steps, "locked: no warning")
+for word, name in (("--accountEnabled", "Block sign-in"), ("session", "Sign out everywhere"),
+                   ("--resetPassword", "Set a new random password")):
+    res, text, steps = respond(fail=(word,))
+    check(not res["ok"] and "MAY STILL BE ABLE TO SIGN IN" in text[-600:] and "  - " + name in text[-300:]
+          and steps.startswith("ATTENTION"), "not locked, said last and on top of the file: " + name)
+    check(PASSWORD not in text + steps, "...and no password in it")
+res, text, steps = respond(stop_after="--accountEnabled")
+check(not res["ok"] and "Stopped" in text and "  - Sign out everywhere" in text[-300:]
+      and "  - Block sign-in" not in text[-300:], "Stop after the block: the steps left out are named")
+res, text, steps = respond(block="No")
+check(res["ok"] and "ATTENTION" not in text + steps, "evidence only: no warning")
+res, fake, text, asked = handoff({"copy": "No"}, fail=("--accountEnabled",))
+check(not res["ok"] and "MAY STILL BE ABLE TO SIGN IN" in text[-400:] and "  - Block sign-in" in text[-200:],
+      "hand-off: an account that could not be blocked is said last")
 check(len(set(m.random_password() for _ in range(20))) == 20 and all(
           any(ch.isupper() for ch in p) and any(ch.islower() for ch in p) and any(ch.isdigit() for ch in p)
           and not set(p) & set("%^\"'") for p in (m.random_password() for _ in range(50))),

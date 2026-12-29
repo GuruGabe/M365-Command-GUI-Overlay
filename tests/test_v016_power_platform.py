@@ -28,8 +28,8 @@ check(names[:2] == ["Power Platform environments", "Power Automate flows and Pow
 check(list(cat.TASKS)[-1] == "Diagnostics", "Diagnostics is still the last section")
 env_task, review = tasks[0], tasks[1]
 _d, argv, err = cat.build_command(env_task, {}, "Power Platform")
-check(not err and argv[:3] == ["flow", "environment", "list"] and argv[-2:] == ["--output", "text"]
-      and "Name:name" in argv[4] and "Default:properties.isDefault" in argv[4],
+check(not err and argv[:4] == ["pp", "environment", "list", "--asAdmin"] and argv[-2:] == ["--output", "text"]
+      and "Name:name" in argv[5] and "Default:properties.isDefault" in argv[5],
       "environments: one read with a --query that keeps the Name column (%s)" % argv)
 check(review["workflow"] == "power_platform" and not review["destructive"]
       and not env_task["destructive"], "both are read-only")
@@ -97,7 +97,7 @@ def make_run(calls, flag=None, stop_after_gets=None):
     def run(argv):
         calls.append(argv)
         assert argv[-2:] == ["--output", "json"], argv
-        if argv[:3] == ["flow", "environment", "list"]:
+        if argv[:4] == ["pp", "environment", "list", "--asAdmin"]:
             return 0, json.dumps([{"name": ENV1, "properties": {"displayName": "Contoso (default)",
                                                                 "isDefault": True}},
                                   {"name": ENV2, "properties": {"displayName": "Sandbox"}}])
@@ -140,7 +140,7 @@ check(r["flows"] == 6 and r["apps"] == 2, "every flow and app is read (%s)" % r)
 check(not r["ok"] and "Sandbox" in text and "COULD NOT LIST THE FLOWS" in text
       and "is denied" in text, "an environment that cannot be read is reported, not hidden")
 kinds = sorted(set(" ".join(c[:2]) for c in calls))
-check(kinds == ["flow environment", "flow get", "flow list", "pa app", "request --url"],
+check(kinds == ["flow get", "flow list", "pa app", "pp environment", "request --url"],
       "only reads were run (%s)" % kinds)
 lookups = [c[2].rsplit("/", 1)[-1] for c in calls if c[0] == "request"]
 check(sorted(lookups) == sorted([P_USER, P_GUEST, P_GONE, P_APP]),
@@ -197,6 +197,44 @@ lines = []
 r = wf.power_platform(no_envs, lines.append, lambda: False, {}, tempfile.mkdtemp())
 check(not r["ok"] and "Power Platform or Global administrator" in r["error"]
       and "do not have permission" in r["error"], "no environments: a clear error (%s)" % r["error"])
+
+# ---- v0.32: what could not be read is not shown as "none" ---------------------------
+check("NOT COMPLETE: 2 thing(s) could not be read" in go({"details": cat.POWER_DETAILS_FULL})[2],
+      "an environment that cannot be read is named again at the end")
+calls, lines = [], []
+inner = make_run(calls)
+
+
+def broken(argv):
+    if argv[:2] == ["flow", "list"] and argv[3] == ENV1:
+        return 0, json.dumps([flow("f-hook", "Form intake", P_USER)])
+    if argv[:2] == ["flow", "get"] or argv[:3] == ["pa", "app", "list"]:
+        return 1, "Error: no access"
+    return inner(argv)
+
+
+r = wf.power_platform(broken, lines.append, lambda: False, {"details": cat.POWER_DETAILS_FULL}, tempfile.mkdtemp())
+text = "".join(lines)
+check("Connectors:     (could not be read)" in text and "(none)" not in text and "Apps: 0" not in text
+      and "Nothing to point out" not in text and "its trigger and connectors could not be read" in text and not r["ok"],
+      "details and lists that could not be read are not called 'none' or 0")
+
+# ---- v0.32: every environment, and saying so when only some could be listed ----
+def one_env(admin_list):
+    def run(argv):
+        if argv[:3] == ["pp", "environment", "list"] and not admin_list:
+            return 1, "Error: Access denied"
+        if argv[1:3] == ["environment", "list"]:
+            return 0, json.dumps([{"name": "e1", "properties": {"displayName": "Contoso (default)"}}])
+        return 0, "[]"
+    return run
+for admin_list in (True, False):
+    lines = []
+    r = wf.power_platform(one_env(admin_list), lines.append, lambda: False, {}, tempfile.mkdtemp())
+    text = "".join(lines)
+    check(r["ok"] is admin_list and ("NOT COMPLETE" in text) is (not admin_list)
+          and ("only those you can open yourself" in text) is (not admin_list),
+          "environments: %s" % ("the complete list" if admin_list else "a partial list is said"))
 
 # ---- Stop -------------------------------------------------------------------------
 r, calls, text, tmp = go({"details": cat.POWER_DETAILS_FULL}, stop_after_gets=2)

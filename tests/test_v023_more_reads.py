@@ -20,9 +20,9 @@ ENV = "Default-00000000-0000-0000-0000-000000000000"
 TEXT = ["--output", "text"]
 EXPECT = {
     "Solution publishers in an environment": (PP, {"env": ENV},
-        ["pp", "solution", "publisher", "list", "--environmentName", ENV] + TEXT),
+        ["pp", "solution", "publisher", "list", "--environmentName", ENV, "--asAdmin"] + TEXT),
     "AI Builder models in an environment": (PP, {"env": ENV},
-        ["pp", "aibuildermodel", "list", "--environmentName", ENV] + TEXT),
+        ["pp", "aibuildermodel", "list", "--environmentName", ENV, "--asAdmin"] + TEXT),
     "Site design tasks waiting to run": (SP, {"url": URL},
         ["spo", "sitedesign", "task", "list", "--webUrl", URL] + TEXT),
     "SharePoint Embedded container types": (SP, {},

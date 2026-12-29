@@ -6,8 +6,8 @@
   Python standard library only. The task catalog (`m365_catalog.py`), the
   guided workflows (`m365_workflows.py`) and the setup facts
   (`m365_setup.py`) are shared by both.
-- 249 tasks in 14 sections (counted 11-16-2026, v0.24), plus a Custom-command
-  mode and ten guided workflows: staff hand-off, remove all guest users,
+- 263 tasks in 14 sections (counted 12-29-2026, v0.32), plus a Custom-command
+  mode and eleven guided workflows: staff hand-off, remove all guest users,
   compromised account response, copy a user's OneDrive files to another
   user, move a user's OneDrive files to a Team or SharePoint site, who holds
   admin roles, files shared by link, Conditional Access review, Team
@@ -50,8 +50,8 @@
   beta: flow owner / run / export / remove / recyclebinitem restore check
   --flowName with zod z.uuid() (RFC version digit 1-8) and refuse real
   flow ids like xxxxxxxx-xxxx-b028-... ('Invalid UUID'); flow get does not.
-  Already reported upstream: pnp/cli-microsoft365#7678 (opened 10-31-2026,
-  open - replace z.uuid() with z.guid()); drop the task notes when fixed.
+  Fixed upstream in CLI 12.1 (pnp/cli-microsoft365#7678, closed 11-24-2026):
+  the task notes now say "before 12.1".
 - Live tests of the tasks that change things and of the guided workflows,
   on throwaway accounts.
 
@@ -67,8 +67,8 @@
 - The command preview is editable by design - treat it like a terminal.
 - CLI 12 (v0.17): everyone signs in again after updating (its sign-in moved
   to the computer's credential store); a team given by name needs
-  Team.ReadBasic.All; some real flow ids still fail with 'Invalid UUID'
-  (pnp/cli-microsoft365#7678).
+  Team.ReadBasic.All. CLI 12.0 and older refuse some real flow ids with
+  'Invalid UUID'; 12.1 fixed it (pnp/cli-microsoft365#7678).
 
 ## Contributing
 
@@ -78,6 +78,45 @@ a task is a few lines and needs no new code. Please keep it dependency-free
 before adding it.
 
 ## Session log
+- 12-29-2026 (v0.32): a live, read-only run of the 74 list tasks that need no
+  input showed two lists nobody could use: service issues (282 of 290 were
+  solved) and the message center (no dates). Both use --query now. Also three
+  usage reports and m365_setup.empty_note (an empty result says so).
+  Lists that left things out: 'spo externaluser list' gives 10 people (50 at
+  most) without saying so -> the workflow external_users reads every page (a
+  page after the last one is an ERROR, see EXTERNAL_END). A role given to a
+  group -> _add_group_people reads groups/{id}/transitiveMembers. All 'pp'
+  lists use --asAdmin. External users run live; the group part only against a
+  stand-in (the tenant used has no role given to a group).
+- 12-29-2026 (v0.31): the fixes for what the reviews point out. New guided
+  workflow remove_links (runs shared_links first, asks, 'spo file sharinglink
+  clear', reads each file again), 4 one-item link removal tasks and 5 Team
+  settings tasks (teams guestsettings / membersettings / messagingsettings /
+  funsettings set, team set --visibility). These commands take only a Team ID:
+  new box key 'teamid' with a Pick... list ('team' kind, TEAM_LIST_COMMAND).
+  T(need_one=...) refuses a settings task with every box blank. Found from the
+  list of CLI 12.1.0 commands no task uses (658 of 888; most are developer or
+  very rare). README.txt: stale '118 forms' / 'no Exchange tasks' corrected.
+  Live on CLI 12.1.0 (throwaway private Team, deleted afterwards): all 5 Team
+  settings tasks (every setting read back), the guided removal (No / 'anyone' /
+  every kind) and the 4 one-item tasks with organization links. NOT live-tested:
+  removing a real 'anyone' link (sharing is off for new sites in the test
+  tenant). Found live: SharePoint keeps its own 'existingAccess' link on
+  anything shared; it shares nothing and cannot be removed, so real_links()
+  leaves it out of the review and the removal.
+  Also 12-29: join_dash_values (values that start with a dash go to the CLI as
+  --option=value; its parser takes '-abc' for options), split_command (reads an
+  edited command back, with quotes inside) and m365_setup.output_lines (a
+  question of the CLI: choices and a note instead of Node's 'unsettled
+  top-level await'). Checked live, read-only: 'entra user password validate'
+  with a made-up password that starts with a dash failed before, works now.
+  The CLI does not turn number-like text (0123, 1e5) into numbers for any
+  option M365GUI uses.
+  Also 12-29: T(..., warning=) is shown in the 'Are you sure?' question. Used by
+  Delete a site and Delete group: 'spo site remove' on a group's site calls
+  GroupSiteManager/Delete, which deletes the whole Microsoft 365 group (Team,
+  mailbox, calendar; 30 days). Read in the CLI's source and Microsoft's page
+  'Delete a site'; not tried live.
 - 12-17-2026 (v0.29): startup warning when M365GUI, the m365 CLI or Node.js
   runs from a folder other people can change (Everyone / Authenticated Users /
   Users / Domain Users... with write, delete, change-permission or

@@ -56,8 +56,8 @@ check(bool(err), "group members: the group name is required (%s)" % err)
 
 # The OData filter is one argument; hidden system lists are left out.
 _d, argv, err = build("Lists and libraries on a site", url=SITE)
-check(not err and argv == ["spo", "list", "list", "--webUrl", SITE, "--filter", "Hidden eq false",
-                           "--output", "text"], "lists: %s" % argv)
+check(not err and argv[:7] == ["spo", "list", "list", "--webUrl", SITE, "--filter", "Hidden eq false"]
+      and argv[-2:] == ["--output", "text"], "lists: %s" % argv)
 
 cat, task = find("Files in a folder")
 check(task["fields"][1]["default"] == "Shared Documents", "files: folder defaults to Shared Documents")

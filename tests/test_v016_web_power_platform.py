@@ -25,7 +25,7 @@ argv = sys.argv[1:]
 open(os.environ["M365_CALLS"], "a").write(json.dumps(argv) + "\n")
 ENV = "Default-11111111-2222-3333-4444-555555555555"
 CREATOR = "aaaaaaaa-0000-0000-0000-000000000009"
-if argv[:3] == ["flow", "environment", "list"]:
+if argv[:4] == ["pp", "environment", "list", "--asAdmin"]:
     print(json.dumps([{"name": ENV, "properties": {"displayName": "Contoso (default)"}}]))
 elif argv[:2] == ["flow", "list"] and argv[3] == ENV and "--asAdmin" in argv:
     print(json.dumps([{"name": "f1", "properties": {"displayName": "Send to Dropbox",
@@ -87,7 +87,7 @@ check("can send data outside Microsoft 365: Dropbox" in text
       and "deleted or unknown - and it is still ON" in text,
       "the flow and its notes reach the page")
 calls = [json.loads(l) for l in open(CALLS)]
-check(calls and all(c[:2] in (["flow", "environment"], ["flow", "list"], ["flow", "get"],
+check(calls and all(c[:2] in (["pp", "environment"], ["flow", "list"], ["flow", "get"],
                               ["pa", "app"], ["request", "--url"]) for c in calls)
       and not any("--method" in c for c in calls), "only reads were run (%d)" % len(calls))
 records = os.path.join(tmp, "Records")

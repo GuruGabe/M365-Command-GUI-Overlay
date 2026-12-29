@@ -176,6 +176,60 @@ def unknown_command_note(output):
             "changed.]" % name)
 
 
+# v0.31: with the CLI's normal settings it ASKS when a name fits more than one
+# item ("Please choose one:") or an option is missing. Nobody can answer inside
+# M365GUI; the CLI then ends (exit code 1) with "Warning: Detected unsettled
+# top-level await". M365GUI shows the choices and this note instead of that.
+_QUESTION = re.compile(r"^[^\w\"'{}\[\]]*(Please choose one:|Provide values for the following "
+                       r"parameters:|Please specify one of the following options:|"
+                       r"Multiple options for an option set specified\.)")
+_COLORS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")      # color and cursor codes
+QUESTION_NOTE = ("[Nothing was changed: the CLI for Microsoft 365 asked a question, and M365GUI "
+                 "cannot answer it. If it says 'Please choose one', several items have that "
+                 "name: rename one of them, or use a task that takes the ID.]")
+
+
+def output_lines(proc):
+    # The lines a running command prints. After a question only its choices are
+    # passed on, then the note.
+    asked = hide = False
+    for line in proc.stdout:
+        plain = _COLORS.sub("", line)
+        asked = asked or bool(_QUESTION.match(plain))
+        if not asked:
+            yield line
+            continue
+        hide = hide or ("navigate" in plain and "select" in plain) or "unsettled top-level" in plain
+        if not hide:
+            yield plain
+    if asked:
+        yield "\n" + QUESTION_NOTE + "\n"
+
+
+def empty_note(argv, printed):
+    # v0.32: a command that worked but printed nothing left only a blank line.
+    # argv: the command; printed: did it print anything but blank lines?
+    if printed:
+        return ""
+    words = []
+    for word in argv:
+        if str(word).startswith("-"):
+            break
+        words.append(word)
+    if words and words[-1] in ("list", "get"):
+        return "Nothing found - there is nothing to list."
+    return "Done. The command worked; it had nothing to show."
+
+
+def output_text(proc):
+    # Everything a command prints, with the note FIRST (a CSV run shows only
+    # the start of a failed row's output).
+    text = "".join(output_lines(proc))
+    if QUESTION_NOTE in text:
+        text = QUESTION_NOTE + "\n" + text.replace("\n" + QUESTION_NOTE + "\n", "")
+    return text
+
+
 def setup_can_fix(output):
     # 0.26: not when the CLI itself is missing a part - signing in cannot fix that.
     return bool(_SETUP_ERRORS.search(output or "")) and not cli_part_missing(output)
@@ -205,6 +259,31 @@ def cli_part_missing_note(output):
             "is blocked - for example by AppLocker script rules when npm ran without "
             "administrator rights. Fix: open a Command Prompt AS ADMINISTRATOR and run  "
             + CLI_REINSTALL_COMMAND + "  then sign in again. Nothing was changed.]")
+
+
+# v0.32 (12-29-2026): messages seen live that do not say what to do. Checked in order.
+_FAILURE_NOTES = (
+    (r"Attempted to perform an unauthorized operation",
+     "[You are not an admin of this SharePoint site. Being a SharePoint admin is not enough "
+     "to look inside a site. Run 'Add a site collection admin' for this site with your own "
+     "address, then run this task again. Afterwards 'Remove a site collection admin' takes "
+     "you out again.]"),
+    (r"does not include the expected permission",
+     "[The CLI's sign-in does not have the permission Microsoft wants for this. In 'Search "
+     "the audit log' that is normal for DLP records; the other kinds work.]"),
+    (r"Verifing persistence failed",             # the CLI's own spelling
+     "[Two CLI commands started at the same moment and got in each other's way. Run this "
+     "one again.]"),
+)
+
+
+def failure_note(output):
+    # What to do about a failed command, or "" when M365GUI does not know.
+    note = cli_part_missing_note(output)
+    for pattern, text in _FAILURE_NOTES:
+        if not note and re.search(pattern, output or ""):
+            note = text
+    return note
 
 
 def login_command(auth_type):

@@ -124,6 +124,20 @@ def capture(argv, timeout=None):
         return 1, str(exc)
 
 
+def capture_row(argv):
+    # v0.31: as capture, for one row of a CSV file: when the CLI asked a
+    # question, the note comes first (m365_setup.output_text).
+    try:
+        proc = subprocess.Popen(invocation(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace",
+                                stdin=subprocess.DEVNULL, creationflags=app.NO_WINDOW)
+        out = m365_setup.output_text(proc)
+        proc.wait()
+        return proc.returncode, out
+    except Exception as exc:
+        return 1, str(exc)
+
+
 # =============================================================================
 # SECTION: jobs - everything that runs is a job the page polls
 # =============================================================================
@@ -221,8 +235,10 @@ def run_command(job, argv, save_fmt=None, save_name="results"):
         job.rc = 1
         return
     job.proc = proc
+    printed = False                                  # v0.32: see empty_note
     if save_fmt:
-        text = proc.stdout.read()
+        text = m365_setup.output_text(proc)          # v0.31
+        printed = bool(text.strip())
         proc.wait()
         unknown = m365_setup.unknown_command_note(text[:2000])     # 0.19
         if unknown:
@@ -241,24 +257,28 @@ def run_command(job, argv, save_fmt=None, save_name="results"):
             job.out(text)
     else:
         unknown, first = "", True
-        for line in proc.stdout:
+        for line in m365_setup.output_lines(proc):   # v0.31
             if first:
                 # 0.19: an unknown command exits 0 with a help screen.
                 unknown, first = m365_setup.unknown_command_note(line), False
+            printed = printed or bool(line.strip())
             if not unknown:
                 job.out(line)
         proc.wait()
         if unknown:
             job.out(unknown + "\n")
     job.rc = proc.returncode
+    if proc.returncode == 0:
+        job.out(m365_setup.empty_note(argv, printed))
     job.out("\n[exit code %d]\n" % proc.returncode)
     if proc.returncode != 0:
-        # v0.26: the CLI cannot sign in at all (m365_setup.cli_part_missing).
-        note = m365_setup.cli_part_missing_note("".join(job.lines[-200:]))
+        # v0.26 / v0.32: say what to do about it, when M365GUI knows.
+        note = m365_setup.failure_note("".join(job.lines[-200:]))
         if note:
             job.out(note + "\n")
     if cat.changes_connection(argv):
         GROUP_CACHE["groups"] = None         # v0.11: may be another tenant now
+        GROUP_CACHE["teams"] = None          # v0.31
 
 
 # =============================================================================
@@ -279,6 +299,7 @@ def tasks_json():
         for idx, t in enumerate(tasks):
             items.append({
                 "idx": idx, "name": t["name"], "desc": t["desc"], "destructive": t["destructive"],
+                "warning": t.get("warning", ""),
                 "workflow": t["workflow"], "saves": cat.saves_output(t), "bulk": cat.bulk_available(t),
                 "key": cat.task_key(section, t["name"]),
                 "plan": cat.WORKFLOW_PLANS.get(t["workflow"], ""),
@@ -291,7 +312,7 @@ def tasks_json():
     return out
 
 
-GROUP_CACHE = {"groups": None}
+GROUP_CACHE = {"groups": None, "teams": None}
 
 
 def api_pick(data):
@@ -313,6 +334,14 @@ def api_pick(data):
                 return {"error": "Could not load the groups: " + " ".join(out.split())[:200]}
             GROUP_CACHE["groups"] = items
         return {"choices": cat.group_choices(GROUP_CACHE["groups"], text)}
+    if kind == "team":                        # v0.31: picked by name, gives the ID
+        if GROUP_CACHE["teams"] is None or data.get("refresh"):
+            rc, out = capture(cat.TEAM_LIST_COMMAND, timeout=300)
+            items = wf.parse_json(out) if rc == 0 else None
+            if not isinstance(items, list):
+                return {"error": "Could not load the Teams: " + " ".join(out.split())[:200]}
+            GROUP_CACHE["teams"] = items
+        return {"choices": cat.team_choices(GROUP_CACHE["teams"], text)}
     if kind == "connection":
         choices, err = list_connections()
         if err:
@@ -352,6 +381,7 @@ def api_connection_use(data):
     if rc != 0:
         return {"error": "Could not switch: " + " ".join(out.split())[:200]}
     GROUP_CACHE["groups"] = None
+    GROUP_CACHE["teams"] = None
     return {"ok": True}
 
 
@@ -362,8 +392,7 @@ def api_run(data):
         text = str(data["custom"]).strip()
         if text.lower().startswith("m365 "):
             text = text[5:]
-        argv = [a[1:-1] if a.startswith('"') and a.endswith('"') and len(a) > 1 else a
-                for a in re.findall(r'"[^"]*"|\S+', text)]
+        argv = cat.split_command(text)            # v0.31
         if not argv:
             return {"error": "Type a command."}
         return {"job": start_job(lambda job: run_command(job, argv)).id}
@@ -429,12 +458,18 @@ def api_workflow(data):
                         "saved in any log.)\n")
             wf.compromised_response(capture, job.out, job.ask, job.cancelled, values, records,
                                     show_secret, app.random_password)
+        elif name == "remove_links":         # v0.31: asks once before removing
+            os.makedirs(records, exist_ok=True)
+            wf.remove_links(capture, job.out, job.ask, job.cancelled, values, records)
         elif name == "admin_roles":          # v0.13: read-only, asks nothing
             os.makedirs(records, exist_ok=True)
             wf.admin_roles(capture, job.out, job.cancelled, values, records)
         elif name == "shared_links":         # v0.14: read-only, asks nothing
             os.makedirs(records, exist_ok=True)
             wf.shared_links(capture, job.out, job.cancelled, values, records)
+        elif name == "external_users":       # v0.32: read-only, asks nothing
+            os.makedirs(records, exist_ok=True)
+            wf.external_users(capture, job.out, job.cancelled, values, records)
         elif name == "team_settings":        # v0.15: read-only, asks nothing
             os.makedirs(records, exist_ok=True)
             wf.team_settings(capture, job.out, job.cancelled, values, records)
@@ -551,7 +586,7 @@ def api_bulk_start(data):
             if job.cancel:
                 job.out("[Stopped - the remaining rows were not run.]\n")
                 break
-            rc, out = capture(argv)
+            rc, out = capture_row(argv)
             shown = "m365 " + " ".join(cat.quote_if_needed(a) for a in argv)
             if rc == 0:
                 ok += 1
@@ -902,7 +937,7 @@ async function run(){if(JOB)return;let r;
   if(CUR&&CUR.custom){r=await api("/api/run",{custom:$("custom").value,confirmed:true})}
   else if(!CUR){return}
   else if(CUR.t.workflow){r=await api("/api/workflow/start",{cat:CUR.sec,idx:CUR.t.idx,values:values()})}
-  else{const ok=!CUR.t.destructive||confirm("This changes or deletes data:\n\n"+$("preview").textContent+"\n\nAre you sure?");if(!ok)return;
+  else{const ok=!CUR.t.destructive||confirm("This changes or deletes data:\n\n"+$("preview").textContent+"\n\n"+(CUR.t.warning?CUR.t.warning+"\n\n":"")+"Are you sure?");if(!ok)return;
     r=await api("/api/run",{cat:CUR.sec,idx:CUR.t.idx,values:values(),confirmed:ok,save:($("save")||{}).value})}
   if(r.error){out("\n("+r.error+")\n");return}remember();follow(r.job)}
 async function follow(id){JOB=id;SINCE=0;$("run").disabled=true;$("stop").disabled=false;$("dl").style.display="none";out("\n");
@@ -963,7 +998,7 @@ async function download(id){const r=await fetch("/api/job/file?job="+encodeURICo
   const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name.replace(/"$/,"");a.click();URL.revokeObjectURL(a.href)}
 let PICKEL=null,PICKKIND="";
 function pick(kind,el){PICKEL=el;PICKKIND=kind;$("picktitle").textContent="Pick a "+kind;$("picktext").value=el.value;$("picklist").innerHTML="";
-  $("picknote").textContent=kind==="user"?"Type the start of a name or address, then Search.":kind==="connection"?"Loading the saved connections...":"Loading the groups (once)...";$("pickdlg").showModal();if(kind!=="user")pickSearch()}
+  $("picknote").textContent=kind==="user"?"Type the start of a name or address, then Search.":kind==="connection"?"Loading the saved connections...":kind==="team"?"Loading the Teams (once)...":"Loading the groups (once)...";$("pickdlg").showModal();if(kind!=="user")pickSearch()}
 async function pickSearch(){const r=await api("/api/pick",{kind:PICKKIND,text:$("picktext").value});const l=$("picklist");l.innerHTML="";
   if(r.error){$("picknote").textContent=r.error;return}
   r.choices.forEach(([label,value])=>{const o=document.createElement("option");o.textContent=label;o.value=value;l.appendChild(o)});
@@ -980,7 +1015,7 @@ async function bulkRead(){const f=$("bulkfile").files[0];if(!f)return;const rd=n
     $("bulknote").textContent=c.rows+" data row(s), columns: "+c.headers.join(", ")};rd.readAsDataURL(f)}
 async function bulkStart(preview){const body={cat:CUR.sec,idx:CUR.t.idx,path:BULKPATH,mapping:bulkMapping(),values:values(),limit:$("bulklimit").value,preview:preview};
   let r=await api("/api/bulk/start",body);
-  if(!preview&&r.error&&r.first){if(!confirm("This changes or deletes data, once per row - "+r.count+" row(s).\n\nFirst row:\n"+r.first+"\n\nAre you sure?"))return;
+  if(!preview&&r.error&&r.first){if(!confirm("This changes or deletes data, once per row - "+r.count+" row(s).\n\nFirst row:\n"+r.first+"\n\n"+(CUR.t.warning?CUR.t.warning+"\n\n":"")+"Are you sure?"))return;
     body.confirmed=true;r=await api("/api/bulk/start",body)}
   if(r.error){$("bulknote").textContent=r.error;return}
   if(preview){$("bulknote").textContent="First row runs: "+r.first+" ("+r.count+" row(s) in all)";return}

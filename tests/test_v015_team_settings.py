@@ -111,6 +111,18 @@ check(not r["ok"] and "No Team is called 'Nope'" in r["error"]
       and not [c for c in calls if c[2] == "get"], "an unknown name stops before reading anything")
 shutil.rmtree(tmp, ignore_errors=True)
 
+r, calls, text, tmp = go({"team": "Science Dept"}, broken=(ID_B,))
+check(not r["ok"] and "NOT COMPLETE: 1 Team(s)" in text and "Nothing to point out" not in text,
+      "one Team, not read: no all-clear")
+shutil.rmtree(tmp, ignore_errors=True)
+only = {ID_B: TEAMS[ID_B], ID_A: TEAMS[ID_A]}
+TEAMS, everything = only, TEAMS
+r, calls, text, tmp = go({"team": ""}, broken=(ID_A,))
+check(r["teams"] == 1 and "NOT COMPLETE: 1 Team(s)" in text and "every Team has an owner" not in text,
+      "a Team that could not be read: not 'every Team has an owner'")
+shutil.rmtree(tmp, ignore_errors=True)
+TEAMS = everything
+
 def failing_list(argv):
     return 1, "Error: Access denied"
 lines = []

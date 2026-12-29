@@ -93,7 +93,7 @@ check(bool(err), "list items: the list name is required (%s)" % err)
 # CLI v11.11 prints 'spo externaluser list' only when SharePoint's
 # TotalUserCount > 0; live 10-30-2026 SharePoint sent people with a count of 0,
 # so nothing at all was shown. The task says so and points to the guest list.
-ext = [t for items in c.TASKS.values() for t in items if t["template"].startswith("spo externaluser list")]
+ext = [t for items in c.TASKS.values() for t in items if t["workflow"] == "external_users"]
 check(len(ext) == 1 and "List guest users" in ext[0]["desc"] and "v11.11" in ext[0]["desc"],
       "external users: warns that the CLI may hide the list and points to 'List guest users'")
 # 11-02-2026: the maintainers fixed it (#7674, closed 10-31) in the CLI 12.0 beta.

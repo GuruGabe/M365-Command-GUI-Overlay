@@ -2,7 +2,7 @@
 # Script:   m365_workflows.py
 # Author:   Gabriel Clifton (built with Claude)
 # Created:  10-23-2026 (moved out of M365GUI.py, v0.6)
-# Modified: 11-02-2026 (v0.16: Power Automate flows and Power Apps review - read-only)
+# Modified: 12-29-2026 (v0.31: remove sharing links from the files in a folder)
 #
 # Purpose:
 #   M365GUI's guided workflows - tasks that run several m365 commands in a
@@ -227,8 +227,15 @@ def transfer_onedrive(run, out, confirm, cancelled, values, report_path):
                     "copy again into a new folder for the rest.\n")
         else:
             out("Could not count the copied files: %s\n" % text.strip()[:300])
-        result["ok"] = result["failed"] == 0 and not cancelled()
-        out("\n===== DONE: %d copied, %d failed =====\n" % (result["copied"], result["failed"]))
+        # v0.32: the count is part of the result (as it is for a move). Without it,
+        # a hand-off went on to remove the licenses with files missing.
+        arrived = result["dst_files"]
+        if result["failed"] == 0 and not cancelled() and arrived < len(every):
+            result["error"] = ("only %d of %d files are in the new folder" % (arrived, len(every))
+                               if isinstance(landed, list) else "the copied files could not be counted")
+        result["ok"] = result["failed"] == 0 and not cancelled() and not result["error"]
+        out("\n===== DONE: %d copied, %d failed%s =====\n" % (
+            result["copied"], result["failed"], "" if not result["error"] else " - NOT COMPLETE: " + result["error"]))
         return result
     finally:
         # ---- 7. take back only the access this run added --------------------------
@@ -242,6 +249,8 @@ def transfer_onedrive(run, out, confirm, cancelled, values, report_path):
                 out(("Removed your temporary access to %s\n" % web) if rc == 0 else
                     ("COULD NOT remove your access to %s - remove it in the SharePoint admin "
                      "center: %s\n" % (web, text.strip()[:200])))
+                if rc != 0:
+                    result.setdefault("access_left", []).append(web)      # v0.32
 
 
 # =============================================================================
@@ -297,6 +306,17 @@ class _Steps:
         buf = io.StringIO()
         csv.writer(buf, lineterminator="\n").writerows(self.rows)
         return buf.getvalue()
+
+def lock_warning(upn, wanted, steps):
+    # v0.32: "" when every wanted lock step worked, else the warning. wanted = the
+    # step names the person chose; a step that never ran counts as not done.
+    done = [row[0] for row in steps.rows[1:] if row[1] == "OK"]
+    left = [name for name in wanted if name not in done]
+    if not left:
+        return ""
+    return ("ATTENTION: %s MAY STILL BE ABLE TO SIGN IN.\nThese steps did not work or were not "
+            "run. Do them now in the Entra admin center (Users > the person):\n%s"
+            % (upn, "".join("  - %s\n" % name for name in left)))
 
 # =============================================================================
 # SECTION: Move a user's OneDrive files to a Team / SharePoint site (v0.15,
@@ -619,16 +639,26 @@ def staff_handoff(run, out, confirm, cancelled, values, records_base):
     steps = _Steps(run, out)
     # ---- 1. the record: who they are, their groups and licenses -------------
     _save(folder, "user.json", json.dumps(user, indent=2), out)
-    rc, text = run(["entra", "user", "groupmembership", "list", "--userName", leaver,
-                    "--output", "json"])
-    groups = parse_json(text) if rc == 0 else None
-    groups = groups if isinstance(groups, list) else []
-    _save(folder, "groups-before.json", json.dumps(groups, indent=2), out)
-    rc, text = run(["entra", "user", "license", "list", "--userName", leaver, "--output", "json"])
-    licenses = parse_json(text) if rc == 0 else None
-    licenses = licenses if isinstance(licenses, list) else []
-    _save(folder, "licenses-before.json", json.dumps(licenses, indent=2), out)
-    out("Record saved: %d group(s), %d license(s) -> %s\n" % (len(groups), len(licenses), folder))
+    def read_list(what, argv):
+        # v0.32: (the list, why it could not be read). "Could not be read" is not
+        # "none": the record and the result must say so.
+        rc, text = run(argv + ["--output", "json"])
+        rows = ([] if not text.strip() else parse_json(text)) if rc == 0 else None
+        if isinstance(rows, list):
+            _save(folder, what + "-before.json", json.dumps(rows, indent=2), out)
+            return rows, ""
+        why = " ".join(text.split())[:300] or "no answer"
+        _save(folder, what + "-before.json", json.dumps({"could not be read": why}, indent=2), out)
+        steps.note("Record of their " + what, "FAILED", why)
+        out("  FAILED  Their %s could not be read - %s\n" % (what, why))
+        return [], why
+
+    groups, no_groups = read_list("groups", ["entra", "user", "groupmembership", "list",
+                                             "--userName", leaver])
+    licenses, no_licenses = read_list("licenses", ["entra", "user", "license", "list",
+                                                   "--userName", leaver])
+    out("Record saved: %s group(s), %s license(s) -> %s\n" % (
+        "?" if no_groups else len(groups), "?" if no_licenses else len(licenses), folder))
 
     # ---- 2. lock the account -------------------------------------------------
     if pick["block"] and not cancelled():
@@ -638,14 +668,23 @@ def staff_handoff(run, out, confirm, cancelled, values, records_base):
         steps.do("Sign out everywhere", ["entra", "user", "session", "revoke",
                                          "--userName", leaver, "--force"])
     # ---- 3. files, while the license still exists ------------------------------
+    keep_licenses = ""                       # v0.32: why the licenses must stay
     if pick["copy"] and not cancelled():
         out("\n--- Copy OneDrive files to %s ---\n" % manager)
         copy = transfer_onedrive(run, out, confirm, cancelled,
                                  {"from": leaver, "to": manager, "folder": "",
                                   "access": TRANSFER_ACCESS_REMOVE},
                                  os.path.join(folder, "onedrive-copy.csv"))
-        steps.note("Copy OneDrive files", "OK" if copy["ok"] else "FAILED",
+        # An empty OneDrive, or none at all, is nothing to copy - not a failure.
+        nothing = any(words in (copy.get("error") or "")
+                      for words in ("nothing to copy", "has no OneDrive yet"))
+        steps.note("Copy OneDrive files", "OK" if copy["ok"] or nothing else "FAILED",
                    copy.get("error") or "%d copied, %d failed" % (copy["copied"], copy["failed"]))
+        if not copy["ok"] and not nothing:
+            keep_licenses = "their files were not all copied"
+        for web in copy.get("access_left") or []:
+            steps.note("Remove your temporary access", "FAILED",
+                       "you are still an admin of %s - remove it in the SharePoint admin center" % web)
     if pick["autoreply"] and not cancelled():
         rc, text = steps.do("Set an automatic reply",
                             ["outlook", "mailbox", "settings", "set", "--userName", leaver,
@@ -659,6 +698,10 @@ def staff_handoff(run, out, confirm, cancelled, values, records_base):
                 "automatic reply. Set it in the Exchange admin center on their mailbox "
                 "(the other steps are not affected).\n")
     # ---- 4. take access away -----------------------------------------------------
+    if pick["groups"] and no_groups and not cancelled():
+        steps.note("Remove from every group", "NOT RUN", "their groups could not be read")
+        out("  NOT RUN Remove from every group - their groups could not be read. They are "
+            "STILL in every group.\n")
     if pick["groups"] and not cancelled():
         for g in groups:
             if cancelled():
@@ -671,7 +714,12 @@ def staff_handoff(run, out, confirm, cancelled, values, records_base):
                       "--userNames", leaver, "--force"])
     if pick["licenses"] and not cancelled():
         ids = [l.get("skuId") for l in licenses if l.get("skuId")]
-        if ids:
+        keep_licenses = keep_licenses or ("their licenses could not be read" if no_licenses else "")
+        if keep_licenses:
+            steps.note("Remove licenses", "NOT RUN", keep_licenses)
+            out("  NOT RUN Remove licenses - %s. When that is solved, run the hand-off again "
+                "with only 'Remove their licenses' on Yes.\n" % keep_licenses)
+        elif ids:
             steps.do("Remove %d license(s)" % len(ids),
                      ["entra", "user", "license", "remove", "--userName", leaver,
                       "--ids", ",".join(ids), "--force"])
@@ -682,9 +730,13 @@ def staff_handoff(run, out, confirm, cancelled, values, records_base):
         steps.note("Stopped", "STOPPED", "the remaining steps were not run")
     _save(folder, "steps.csv", steps.csv_text(), out)
     failed = sum(1 for r in steps.rows[1:] if r[1] != "OK")
-    result["ok"] = failed == 0 and not cancelled()
+    warning = lock_warning(leaver, [name for key, name in (
+        ("block", "Block sign-in"), ("signout", "Sign out everywhere")) if pick[key]], steps)
+    result["ok"] = failed == 0 and not cancelled() and not warning
     out("\n===== DONE: %d step(s), %d not OK. Record: %s =====\n"
         % (len(steps.rows) - 1, failed, folder))
+    if warning:
+        out("\n" + warning)
     return result
 
 # =============================================================================
@@ -775,13 +827,22 @@ def compromised_response(run, out, confirm, cancelled, values, records_base, sho
             break
         rc, text = steps.do("Evidence: " + name, argv)
         _save(folder, name, text if rc == 0 else json.dumps({"error": text.strip()[:2000]}), out)
-    _save(folder, "NEXT-STEPS.txt", COMPROMISED_NEXT_STEPS, out)
+    if cancelled():
+        out("[Stopped - the remaining steps were not run.]\n")
+        steps.note("Stopped", "STOPPED", "the remaining steps were not run")
+    warning = lock_warning(upn, [name for key, name in (
+        ("block", "Block sign-in"), ("signout", "Sign out everywhere"),
+        ("password", "Set a new random password")) if pick[key]], steps)
+    # The warning is on top of the file and the last thing on the screen.
+    _save(folder, "NEXT-STEPS.txt", (warning + "\n" if warning else "") + COMPROMISED_NEXT_STEPS, out)
     _save(folder, "steps.csv", steps.csv_text(), out)
     out("\n" + COMPROMISED_NEXT_STEPS + "\n")
     failed = sum(1 for r in steps.rows[1:] if r[1] != "OK")
-    result["ok"] = failed == 0 and not cancelled()
+    result["ok"] = failed == 0 and not cancelled() and not warning
     out("===== DONE: %d step(s), %d not OK. Evidence: %s =====\n"
         % (len(steps.rows) - 1, failed, folder))
+    if warning:
+        out("\n" + warning)
     return result
 
 # =============================================================================
@@ -933,6 +994,34 @@ def _last_signins(run, user_ids, cancelled):
     return found, ("%d account(s) gave no answer - their last sign-in is left blank" % skipped
                    if skipped else "")
 
+def _add_group_people(run, out, rows, cancelled):
+    # v0.32: a role can be given to a group; then everyone in it is an
+    # administrator. Adds one row per person (also from groups inside the
+    # group) behind the group's row, with the group's name in "via". The
+    # members are sorted out here by @odata.type. Returns [(group, why)] for
+    # the groups whose members could not be read.
+    people, problems, extra = {}, [], []
+    for r in [x for x in rows if x["kind"] == "group" and x["key"]]:
+        if cancelled():
+            problems.append((r["name"], "stopped"))
+            continue
+        if r["key"] not in people:
+            out("Reading who is in the group %s...\n" % r["name"])
+            found, why = _graph_pages(
+                run, "https://graph.microsoft.com/v1.0/groups/" + r["key"] +
+                "/transitiveMembers?$select=id,displayName,userPrincipalName,accountEnabled", cancelled)
+            people[r["key"]] = [m for m in found if _principal_row(m)[0] == "user"]
+            if why or cancelled():
+                problems.append((r["name"], why or "stopped"))
+        r["read"] = r["name"] not in [name for name, _why in problems]
+        for member in people[r["key"]]:
+            _kind, name, ident, enabled = _principal_row(member)
+            extra.append(dict(r, kind="user", name=name, id=ident, enabled=enabled,
+                              key=member.get("id") or ident, via=r["name"]))
+    rows.extend(extra)
+    return problems
+
+
 def admin_roles(run, out, cancelled, values, records_base):
     result = {"ok": False, "error": "", "folder": "", "assignments": 0}
     try:
@@ -977,10 +1066,11 @@ def admin_roles(run, out, cancelled, values, records_base):
         rows.append({"role": names.get(a.get("roleDefinitionId")) or "(unknown role)",
                      "kind": kind, "name": name, "id": ident, "enabled": enabled,
                      "scope": "whole organization" if scope == "/" else scope,
-                     "key": ((a.get("principal") or {}).get("id") or ident)})
+                     "key": ((a.get("principal") or {}).get("id") or ident), "via": ""})
+    result["assignments"] = given = len(rows)
+    unread = _add_group_people(run, out, rows, cancelled)
     rows.sort(key=lambda r: (r["role"] != ROLES_GLOBAL_ADMIN, r["role"].lower(),
                              r["name"].lower()))
-    result["assignments"] = len(rows)
 
     # v0.14: has each person with a role registered an MFA method?
     people = sorted({r["key"] for r in rows if r["kind"] == "user" and r["key"]})
@@ -1014,21 +1104,32 @@ def admin_roles(run, out, cancelled, values, records_base):
     users = [k for k, rs in holders.items() if rs[0]["kind"] == "user"]
     gas = [r for r in rows if r["role"] == ROLES_GLOBAL_ADMIN]
     out("\n%d role assignment(s): %d account(s)%s.\n"
-        % (len(rows), len(users),
+        % (given, len(users),
            "" if not with_apps else ", %d app(s)" % sum(
                1 for rs in holders.values() if rs[0]["kind"] == "app")))
     # People and apps are counted apart: Microsoft's advice (fewer than five,
     # at least two) is about people. A live tenant had 4 people + 1 app.
-    ga_people = sum(1 for r in gas if r["kind"] == "user")
-    ga_other = len(gas) - ga_people
+    ga_people = len({r["key"] for r in gas if r["kind"] == "user"})
+    # v0.32: a group whose people are counted is not counted again.
+    ga_other = sum(1 for r in gas if r["kind"] != "user" and not r.get("read"))
+    ga_unread = any(r["kind"] == "group" and not r.get("read") for r in gas)
     out("Global Administrators: %d %s%s" % (ga_people, "person" if ga_people == 1 else "people",
                                             (" + %d app(s) / group(s)" % ga_other) if ga_other else ""))
     if ga_people > 4:
         out("  - Microsoft recommends fewer than five.")
-    elif ga_people < 2:
+    elif ga_people < 2 and not ga_unread:
         out("  - Microsoft recommends at least two (so one is left if the other is locked out).")
     out("\n")
-    many = sorted(((len(rs), rs[0]) for rs in holders.values() if len(rs) >= ROLES_MANY),
+    # v0.32: who is an administrator only because of a group.
+    only = sorted({(rs[0]["name"], rs[0]["id"], rs[0]["via"]) for rs in holders.values()
+                   if rs[0]["kind"] == "user" and all(r["via"] for r in rs)})
+    for name, ident, via in only:
+        out("NOTE: %s (%s) is an administrator only through the group %s.\n" % (name, ident, via))
+    for name, why in unread:
+        out("NOTE: the people in the group %s could not be read, so they are missing here: %s\n"
+            % (name, why))
+    many = sorted(((len({r["role"] for r in rs}), rs[0]) for rs in holders.values()
+                   if len({r["role"] for r in rs}) >= ROLES_MANY),
                   key=lambda pair: -pair[0])
     for n, r in many:
         out("NOTE: %s (%s) holds %d roles - most people need one or two; a Global "
@@ -1072,6 +1173,7 @@ def admin_roles(run, out, cancelled, values, records_base):
             current = r["role"]
             out("\n%s\n" % current)
         extra = [x for x in (r["kind"] if r["kind"] != "user" else "",
+                             "through the group " + r["via"] if r["via"] else "",
                              "sign-in blocked" if r["enabled"] == "NO" else "",
                              "no MFA" if r["mfa"] == "NO" else "",
                              "never signed in" if r["idle"] == -1 else
@@ -1085,16 +1187,16 @@ def admin_roles(run, out, cancelled, values, records_base):
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(["role", "type", "name", "sign-in name or app id", "sign-in enabled", "scope",
-                     "MFA registered", "MFA methods", "last sign-in"])
+                     "MFA registered", "MFA methods", "last sign-in", "through group"])
     for r in rows:
         writer.writerow([r["role"], r["kind"], r["name"], r["id"], r["enabled"], r["scope"],
-                         r["mfa"], r["methods"], r["last"]])
+                         r["mfa"], r["methods"], r["last"], r["via"]])
     folder = _record_dir(records_base, "AdminRoles", "tenant")
     result["folder"] = folder
     _save(folder, "admin-roles.csv", buf.getvalue(), out)
-    result["ok"] = not cancelled()
-    out("\n===== DONE: %d assignment(s). Saved: %s =====\n"
-        % (len(rows), os.path.join(folder, "admin-roles.csv")))
+    result["ok"] = not cancelled() and not unread
+    out("\n===== %s: %d assignment(s). Saved: %s =====\n"
+        % ("DONE" if result["ok"] else "NOT COMPLETE", given, os.path.join(folder, "admin-roles.csv")))
     return result
 
 # =============================================================================
@@ -1329,6 +1431,15 @@ def _link_row(path, link):
             "blocks download": "yes" if info.get("preventsDownload") else "no",
             "people": "; ".join(people)}
 
+# SharePoint adds an "existingAccess" link by itself to anything that has been
+# shared. Microsoft: "Only people who have already been granted access to the
+# item through other means can access the item using this link" - it shares
+# nothing, and it stays after every real link is removed (found live
+# 12-29-2026), so the review and the removal leave it out (v0.31).
+def real_links(links):
+    return [l for l in links if isinstance(l, dict)
+            and ((l.get("link") or {}).get("scope") or l.get("scope")) != "existingAccess"]
+
 def _can_edit(row):
     return row["type"] == "edit" or "write" in row["roles"].split(",")
 
@@ -1362,7 +1473,8 @@ def shared_links(run, out, cancelled, values, records_base):
                     (" ".join((text or "").split())[:300] or "no answer"))
     files = [f for f in files if isinstance(f, dict) and f.get("UniqueId")
              and "/forms/" not in (f.get("ServerRelativeUrl") or "").lower()]
-    if len(files) > SHARE_MAX_FILES:
+    result["over"] = over = max(0, len(files) - SHARE_MAX_FILES)      # v0.32
+    if over:
         out("NOTE: %d files - only the first %d are checked. Choose a smaller folder for the "
             "rest.\n" % (len(files), SHARE_MAX_FILES))
         files = files[:SHARE_MAX_FILES]
@@ -1381,10 +1493,13 @@ def shared_links(run, out, cancelled, values, records_base):
         if not isinstance(links, list):
             failed.append((path, " ".join((text or "").split())[:200] or "no answer"))
         else:
-            rows.extend(_link_row(path, link) for link in links if isinstance(link, dict))
+            # "id" (v0.31): the file's ID for remove_links - not shown or saved.
+            rows.extend(dict(_link_row(path, link), id=f["UniqueId"])
+                        for link in real_links(links))
         if checked % SHARE_PROGRESS == 0 and checked < len(files):
             out("  ... %d of %d checked\n" % (checked, len(files)))
     result["files"], result["links"] = checked, len(rows)
+    result["rows"], result["unchecked"] = rows, len(failed)      # v0.31, for remove_links
     if cancelled():
         out("\n[Stopped after %d of %d file(s).]\n" % (checked, len(files)))
 
@@ -1406,6 +1521,8 @@ def shared_links(run, out, cancelled, values, records_base):
         out("NOTE: %d 'anyone' link(s) never expire.\n" % len(forever))
     if failed:
         out("NOTE: %d file(s) could not be checked (listed at the end).\n" % len(failed))
+    if over:
+        out("NOT COMPLETE: %d more file(s) were NOT checked. Run this again for each subfolder.\n" % over)
 
     # ---- the list, by file ---------------------------------------------------------
     current = None
@@ -1433,13 +1550,111 @@ def shared_links(run, out, cancelled, values, records_base):
         writer.writerow([r[c] for c in columns])
     for path, why in failed:
         writer.writerow([path, "COULD NOT CHECK", "", "", "", "", "", why])
+    if over:
+        writer.writerow(["(%d more files)" % over, "NOT CHECKED", "", "", "", "", "",
+                         "only the first %d files of a folder are checked" % SHARE_MAX_FILES])
     name = site.split("/")[-1] or "site"
     folder_out = _record_dir(records_base, "SharedLinks", name)
     result["folder"] = folder_out
     _save(folder_out, "shared-links.csv", buf.getvalue(), out)
-    result["ok"] = not cancelled() and not failed
+    result["ok"] = not cancelled() and not failed and not over
     out("\n===== DONE: %d file(s) checked, %d link(s). Saved: %s =====\n"
         % (checked, len(rows), os.path.join(folder_out, "shared-links.csv")))
+    return result
+
+# =============================================================================
+# SECTION: Remove sharing links from the files in a folder (v0.31, 12-29-2026)
+#   Runs the review above first (it lists the links and saves
+#   shared-links.csv: the record of what was there), asks once, then
+#   'spo file sharinglink clear' for each file that has links - with --scope
+#   anonymous unless every kind was chosen. Each file is read again: a link
+#   that is still there usually comes from the folder it is in. Only links
+#   are removed; the files are never touched.
+# =============================================================================
+
+def remove_links(run, out, confirm, cancelled, values, records_base):
+    # run / out / confirm / cancelled as in transfer_onedrive. Returns a
+    # summary dict (ok, error, folder, files, links, cleared, left, failed).
+    found = shared_links(run, out, cancelled, values, records_base)
+    result = {"ok": False, "error": found["error"], "folder": found["folder"],
+              "files": found["files"], "links": found["links"],
+              "cleared": 0, "left": 0, "failed": 0}
+    if found["error"]:
+        return result
+    if cancelled():
+        out("Nothing was removed.\n")
+        return result
+    anyone_only = values.get("kind", SHARE_ANYONE) == SHARE_ANYONE
+    scope = ["--scope", "anonymous"] if anyone_only else []
+    site = clean_identifier(values.get("url") or "").strip().rstrip("/")
+    kind = "'anyone with the link'" if anyone_only else "sharing (every kind)"
+
+    files = {}                                # file ID -> [path, links]
+    for r in found["rows"]:
+        files.setdefault(r["id"], [r["file"], 0])[1] += 1
+    if not files:
+        out("\nThere are no %s links to remove%s. Nothing was changed.\n"
+            % (kind, " in the files that were checked" if found["unchecked"] or found["over"] else ""))
+        result["ok"] = not found["unchecked"] and not found["over"]
+        return result
+    if not confirm("Remove %d %s link(s) from %d file(s) in %s?\n\nThe files stay. Whoever "
+                   "used one of these links can no longer open the file with it, and a link "
+                   "cannot be put back. The list is saved in:\n%s%s"
+                   % (found["links"], kind, len(files), site, found["folder"],
+                      "\n\n%d more file(s) were not checked and keep their links."
+                      % (found["unchecked"] + found["over"])
+                      if found["unchecked"] + found["over"] else "")):
+        out("\nNo links were removed.\n")
+        return result
+
+    out("\n===== REMOVING THE LINKS =====\n")
+    report = []
+    for fid, (path, count) in files.items():
+        if cancelled():
+            out("\n[Stopped - the files not listed above still have their links.]\n")
+            break
+        rc, text = run(["spo", "file", "sharinglink", "clear", "--webUrl", site,
+                        "--fileId", fid] + scope + ["--force"])
+        why = "" if rc == 0 else (" ".join((text or "").split())[:200] or "no answer")
+        # Read the file's links again: the CLI answers nothing on success.
+        rc, text = run(["spo", "file", "sharinglink", "list", "--webUrl", site,
+                        "--fileId", fid] + scope + ["--output", "json"])
+        links = parse_json(text) if rc == 0 else None
+        links = real_links(links) if isinstance(links, list) else None
+        if why:
+            result["failed"] += 1
+            status, note = "FAILED", why
+        elif not isinstance(links, list):
+            result["failed"] += 1
+            status, note = "NOT CHECKED", "removed, but the links could not be read again"
+        elif links:
+            result["left"] += 1
+            status = "STILL THERE"
+            note = "%d link(s) left - often a link on the folder the file is in" % len(links)
+        else:
+            result["cleared"] += 1
+            status, note = "removed", "%d link(s)" % count
+        report.append([path, str(count), status, note])
+        out("%s: %s - %s\n" % (status, path, note))
+
+    import io
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(["file", "links before", "result", "note"])
+    writer.writerows(report)
+    _save(found["folder"], "links-removed.csv", buf.getvalue(), out)
+    if found["unchecked"]:
+        out("NOTE: %d file(s) could not be checked for links - see shared-links.csv.\n"
+            % found["unchecked"])
+    if found["over"]:
+        out("NOT COMPLETE: %d more file(s) were not checked and keep their links. Run this "
+            "again for each subfolder.\n" % found["over"])
+    result["ok"] = (result["cleared"] == len(files) and not found["unchecked"]
+                    and not found["over"])
+    out("\n===== DONE: links removed from %d of %d file(s)%s. Saved: %s =====\n"
+        % (result["cleared"], len(files),
+           "" if result["cleared"] == len(files) else " - see the lines above",
+           os.path.join(found["folder"], "links-removed.csv")))
     return result
 
 # =============================================================================
@@ -1598,9 +1813,12 @@ def team_settings(run, out, cancelled, values, records_base):
         out("Worth a second look:\n")
         for n in notes:
             out("  - %s\n" % n)
-    elif done:
+    elif done and not failed and not cancelled():
         out("Nothing to point out: every Team has an owner, none is public or has guests, "
             "and none lets guests create, edit or delete channels.\n")
+    if failed:                                                               # v0.32
+        out("NOT COMPLETE: %d Team(s) could not be read (listed above and in the file).\n"
+            % len(failed))
 
     # ---- the record ------------------------------------------------------------------
     import io
@@ -1619,6 +1837,84 @@ def team_settings(run, out, cancelled, values, records_base):
     out("\n===== DONE: %d Team(s), %d note(s). Saved: %s =====\n"
         % (done, len(notes), os.path.join(folder_out, "team-settings.csv")))
     return result
+
+# =============================================================================
+# SECTION: External users files were shared with (v0.32, read-only)
+#   'spo externaluser list' gives 10 people when --pageSize is left out and 50
+#   at most (CLI externaluser-list.js), without saying that there are more. So
+#   the list is read 50 at a time. Asking for a page after the last one is an
+#   error; seen live 12-29-2026: "If position is greater than zero, it must be
+#   less than the number of external users that match the search criteria".
+# =============================================================================
+EXTERNAL_PAGE = 50
+EXTERNAL_END = "must be less than the number of external users"
+
+
+def external_users(run, out, cancelled, values, records_base):
+    import io
+    result = {"ok": False, "error": "", "folder": "", "people": 0}
+    site = (values.get("url") or "").strip()
+    out("\n===== EXTERNAL (GUEST) USERS: %s =====\n" % (site or "every site"))
+    people, seen, position, problem = [], set(), 0, ""
+    while not cancelled():
+        argv = ["spo", "externaluser", "list", "--pageSize", str(EXTERNAL_PAGE),
+                "--position", str(position)] + (["--siteUrl", site] if site else [])
+        rc, text = run(argv + ["--output", "json"])
+        page = parse_json(text) if rc == 0 else None
+        if not isinstance(page, list):
+            why = " ".join((text or "").split())
+            if not (position and EXTERNAL_END in why):   # not simply the end of the list
+                problem = why[:300] or "no answer"
+            break
+        fresh = 0
+        for person in page:
+            if not isinstance(person, dict):
+                continue
+            key = person.get("UniqueId") or repr(sorted(person.items(), key=str))
+            if key not in seen:
+                seen.add(key)
+                people.append(person)
+                fresh += 1
+        # The last page is not full. A page with nobody new would repeat for ever.
+        if len(page) < EXTERNAL_PAGE or not fresh:
+            break
+        position += len(page)
+        out("%d people so far...\n" % len(people))
+    if problem and not people:
+        result["error"] = "Could not list the external users: " + problem
+        out("\n" + result["error"] + "\n")
+        return result
+    if cancelled() and not people:
+        out("\n[Stopped.]\n")
+        return result
+
+    people.sort(key=lambda p: str(p.get("InvitedAs") or p.get("AcceptedAs") or "").lower())
+    columns = ["DisplayName", "InvitedAs", "AcceptedAs", "InvitedBy", "WhenCreated"]
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(columns)
+    for person in people:
+        writer.writerow([person.get(c) or "" for c in columns])
+        out("  %-32s %-40s since %s%s\n" % (
+            person.get("DisplayName") or "(no name)",
+            person.get("InvitedAs") or person.get("AcceptedAs") or "",
+            str(person.get("WhenCreated") or "?")[:10],
+            ("  invited by " + str(person["InvitedBy"])) if person.get("InvitedBy") else ""))
+    result["people"] = len(people)
+    whole = not problem and not cancelled()
+    if not people:
+        out("Nobody outside the organization is in the list.\n")
+    folder_out = _record_dir(records_base, "ExternalUsers", "one-site" if site else "all-sites")
+    result["folder"] = folder_out
+    _save(folder_out, "external-users.csv", buf.getvalue(), out)
+    if problem:
+        out("\nThe rest of the list could not be read: %s\n" % problem)
+    result["ok"] = whole
+    out("\n===== %s: %d external user(s). Saved: %s =====\n"
+        % ("DONE" if whole else "NOT COMPLETE", len(people),
+           os.path.join(folder_out, "external-users.csv")))
+    return result
+
 
 # =============================================================================
 # SECTION: Power Automate flows and Power Apps review (v0.16, read-only)
@@ -1747,8 +2043,15 @@ def power_platform(run, out, cancelled, values, records_base):
 
     out("\n===== POWER AUTOMATE FLOWS AND POWER APPS REVIEW =====\n")
     out("Listing the Power Platform environments...\n")
-    rc, text = run(["flow", "environment", "list", "--output", "json"])
+    # v0.32: as an administrator = every environment. Without --asAdmin only
+    # those that were shared with the signed-in person are listed.
+    rc, text = run(["pp", "environment", "list", "--asAdmin", "--output", "json"])
     envs = parse_json(text) if rc == 0 else None
+    partial = ""
+    if not isinstance(envs, list):
+        partial = why(text)
+        rc, text = run(["flow", "environment", "list", "--output", "json"])
+        envs = parse_json(text) if rc == 0 else None
     if not isinstance(envs, list):
         return stop("Could not list the Power Platform environments (you need to be a Power "
                     "Platform or Global administrator): " + why(text))
@@ -1756,6 +2059,10 @@ def power_platform(run, out, cancelled, values, records_base):
     out("%d environment(s).\n" % len(envs))
 
     rows, notes, failed, cache = [], [], [], {}
+    if partial:
+        failed.append(("Environments", "only those you can open yourself were found; the "
+                       "complete list was refused", partial))
+        out("NOTE: only the environments you can open yourself were found.\n")
     for env in envs:
         if cancelled():
             break
@@ -1770,9 +2077,11 @@ def power_platform(run, out, cancelled, values, records_base):
         if not isinstance(flows, list):
             failed.append((label, "flows", why(text)))
             out("  COULD NOT LIST THE FLOWS - %s\n" % why(text))
-            flows = []
-        flows = [f for f in flows if isinstance(f, dict) and f.get("name")]
-        out("  Flows: %d\n" % len(flows))
+            flows = None                       # v0.32: not the same as "Flows: 0"
+        if flows is not None:
+            flows = [f for f in flows if isinstance(f, dict) and f.get("name")]
+            out("  Flows: %d\n" % len(flows))
+        flows = flows or []
         for flow in sorted(flows, key=lambda f: ((f.get("properties") or {}).get("displayName")
                                                  or f["name"]).lower()):
             if cancelled():
@@ -1781,7 +2090,7 @@ def power_platform(run, out, cancelled, values, records_base):
             name = p.get("displayName") or flow["name"]
             state = p.get("state") or ""
             who, who_kind = _power_who(run, cache, p.get("creator"))
-            trigger, actions, connectors = "", "", []
+            trigger, actions, connectors, unread = "", "", [], False
             if details:
                 rc, text = run(["flow", "get", "--name", flow["name"], "--environmentName",
                                 env["name"], "--asAdmin", "--output", "json"])
@@ -1792,18 +2101,22 @@ def power_platform(run, out, cancelled, values, records_base):
                     connectors = _power_connectors((got.get("properties") or {})
                                                    .get("connectionReferences"))
                 else:
+                    unread = True
                     failed.append((label, name, why(text)))
                     out("    (could not read its details - %s)\n" % why(text))
             these = _power_notes(state.lower() == "started", who_kind, connectors, trigger,
                                  actions, p.get("flowSuspensionReason"))
+            if unread:
+                these = list(these) + ["its trigger and connectors could not be read"]
             result["flows"] += 1
             out("\n  FLOW  %s  [%s]\n" % (name, "ON" if state.lower() == "started" else
                                          (state or "unknown").lower()))
             out("    Made by:        %s\n" % who)
             out("    Last changed:   %s\n" % (p.get("lastModifiedTime") or "")[:10])
             if details:
-                out("    Starts:         %s\n" % (_power_trigger_text(trigger) or "(none listed)"))
-                out("    Connectors:     %s\n" % (", ".join(n for _a, n in connectors) or "(none)"))
+                blank = "(could not be read)" if unread else ""
+                out("    Starts:         %s\n" % (blank or _power_trigger_text(trigger) or "(none listed)"))
+                out("    Connectors:     %s\n" % (blank or ", ".join(n for _a, n in connectors) or "(none)"))
             for n in these:
                 notes.append("%s / flow '%s': %s" % (label, name, n))
             rows.append({"environment": label, "kind": "flow", "name": name, "id": flow["name"],
@@ -1822,9 +2135,11 @@ def power_platform(run, out, cancelled, values, records_base):
         if not isinstance(apps, list):
             failed.append((label, "apps", why(text)))
             out("\n  COULD NOT LIST THE APPS - %s\n" % why(text))
-            apps = []
-        apps = [a for a in apps if isinstance(a, dict) and a.get("name")]
-        out("\n  Apps: %d\n" % len(apps))
+            apps = None
+        if apps is not None:
+            apps = [a for a in apps if isinstance(a, dict) and a.get("name")]
+            out("\n  Apps: %d\n" % len(apps))
+        apps = apps or []
         for app in sorted(apps, key=lambda a: ((a.get("properties") or {}).get("displayName")
                                                or a["name"]).lower()):
             if cancelled():
@@ -1871,8 +2186,12 @@ def power_platform(run, out, cancelled, values, records_base):
         out("Worth a second look:\n")
         for n in notes:
             out("  - %s\n" % n)
-    elif rows:
+    elif rows and not failed:
         out("Nothing to point out.\n")
+    if failed:
+        out("NOT COMPLETE: %d thing(s) could not be read, so this is not everything:\n" % len(failed))
+        for env_label, what, reason in failed:
+            out("  - %s / %s: %s\n" % (env_label, what, reason))
 
     # ---- the record ------------------------------------------------------------------
     import io

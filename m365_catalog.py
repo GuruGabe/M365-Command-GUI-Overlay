@@ -18,19 +18,31 @@ import re
 #   [bracketed] parts drop when blank, bare flags (--force) are literal.
 # =============================================================================
 
-def T(name, desc, template, fields, destructive=False, workflow="", random_key=""):
+def T(name, desc, template, fields, destructive=False, workflow="", random_key="",
+      need_one=(), warning=""):
     task = {"name": name, "desc": desc, "template": template,
             "fields": fields, "destructive": destructive, "workflow": workflow}
     # v0.23: random_key names a password box that gets a random password when
     # it is left blank for a single run (Reset password). Only set when used.
     if random_key:
         task["random_key"] = random_key
+    # v0.31: need_one names optional boxes of which at least one must be filled
+    # (a settings task with every box blank would change nothing).
+    if need_one:
+        task["need_one"] = tuple(need_one)
+    # v0.31: warning is shown in the "Are you sure?" question (confirm_text) -
+    # for a task that takes more with it than its name says.
+    if warning:
+        task["warning"] = warning
     return task
 
 # v0.23: the choices of an on/off box. In a template, [--flag {key}] with a
 # YES_NO box becomes the bare --flag for Yes and nothing for No (see
 # build_command) - the m365 CLI's switches take no value.
 YES_NO = ["No", "Yes"]
+
+# v0.31: the choices of a setting that can be left as it is (blank).
+ON_OFF = ["", "true", "false"]
 
 def F(label, key, required=True, choices=None, default=""):
     return {"label": label, "key": key, "required": required,
@@ -93,7 +105,7 @@ TASKS = {
     "entra user set --userName {email} [--displayName {display}] [--firstName {first}] [--lastName {last}]",
     [F("User (UPN)", "email"), F("New display name (optional)", "display", False),
      F("New first name (optional)", "first", False),
-     F("New last name (optional)", "last", False)]),
+     F("New last name (optional)", "last", False)], need_one=("display", "first", "last")),
   T("Set usage location",
     "Sets the country the account is used from (required before assigning "
     "licenses).",
@@ -124,7 +136,8 @@ TASKS = {
     "in a safe order: block sign-in, sign them out, copy their OneDrive files to their "
     "manager (while the license still exists), set an automatic reply, remove them from "
     "their groups, remove their licenses. Asks once before changing anything. Removing "
-    "licenses deletes their mailbox 30 days later - it is No by default.",
+    "licenses deletes their mailbox 30 days later - it is No by default. The licenses stay "
+    "if the files could not all be copied.",
     "", [F("Leaver (UPN)", "leaver"),
          F("Their manager (UPN) - gets the OneDrive files", "manager", False),
          F("Block sign-in", "block", choices=["Yes", "No"], default="Yes"),
@@ -157,7 +170,8 @@ TASKS = {
     "[--officeLocation {office}] [--companyName {company}]",
     [F("User (UPN)", "email"), F("Job title (optional)", "title", False),
      F("Department (optional)", "dept", False), F("Office location (optional)", "office", False),
-     F("Company name (optional)", "company", False)]),
+     F("Company name (optional)", "company", False)],
+    need_one=("title", "dept", "office", "company")),
   T("Set a user's manager", "Sets who the user reports to.",
     "entra user set --userName {email} --managerUserName {manager}",
     [F("User (UPN)", "email"), F("Manager (UPN)", "manager")]),
@@ -188,10 +202,13 @@ TASKS = {
     "Deletes a deleted user for good - it can NOT be restored afterwards. Get the "
     "id from 'List deleted users (recycle bin)'.",
     "entra user recyclebinitem remove --id {id} --force",
-    [F("User object id (from recycle bin list)", "id")], destructive=True),
+    [F("User object id (from recycle bin list)", "id")], destructive=True,
+    warning="This can NOT be undone: the account can not be restored afterwards."),
   T("Empty the user recycle bin (DESTRUCTIVE)",
     "Permanently deletes EVERY user in the recycle bin - none can be restored afterwards.",
-    "entra user recyclebinitem clear --force", [], destructive=True),
+    "entra user recyclebinitem clear --force", [], destructive=True,
+    warning="This can NOT be undone: EVERY user in the recycle bin is deleted for good. 'List "
+            "deleted users (recycle bin)' shows who that is."),
   T("Remove ALL guest users (DESTRUCTIVE)",
     "Finds every guest account, shows you the count, asks you to type DELETE, "
     "then removes them one by one. Nothing is deleted until you confirm.",
@@ -207,7 +224,7 @@ TASKS = {
     "Gives a group a new display name and/or description. Blank boxes are left as they are.",
     "entra group set --displayName {name} [--newDisplayName {newname}] [--description {desc}]",
     [F("Group display name", "name"), F("New display name (optional)", "newname", False),
-     F("New description (optional)", "desc", False)]),
+     F("New description (optional)", "desc", False)], need_one=("newname", "desc")),
   T("Make a member an owner (or back to member)",
     "Changes a group member's role.",
     "entra group member set --groupName {name} --userNames {email} --role {role}",
@@ -246,13 +263,18 @@ TASKS = {
   T("Remove member from group (DESTRUCTIVE)",
     "Removes a user from a group - as a member, an owner, or both. Microsoft does "
     "not let you remove a group's LAST owner (\"The group must have at least one "
-    "owner\") - add another owner first.",
+    "owner\") - add another owner first. If the user is not in the group, nothing happens "
+    "and there is no message.",
     "entra group member remove --groupName {name} --userNames {email} --suppressNotFound --force",
     [F("Group display name", "name"), F("User (UPN)", "email")],
     destructive=True),
-  T("Delete group (DESTRUCTIVE)", "Deletes a group (not its members' accounts).",
+  T("Delete group (DESTRUCTIVE)",
+    "Deletes a group (not its members' accounts). A Microsoft 365 group takes its Team, "
+    "SharePoint site and mailbox with it (recoverable for 30 days).",
     "entra group remove --displayName {name} --force",
-    [F("Group display name", "name")], destructive=True),
+    [F("Group display name", "name")], destructive=True,
+    warning="If this is a Microsoft 365 group, its Team, SharePoint site and mailbox are "
+            "deleted with it (recoverable for 30 days)."),
  ],
  "Licenses": [
   T("View all licenses (tenant SKUs)",
@@ -321,7 +343,8 @@ TASKS = {
     "run it again with the id.",
     "entra m365group recyclebinitem restore [--displayName {deleted}] [--id {id}]",
     [F("Display name of the deleted group", "deleted", False),
-     F("OR its id (when two deleted groups have the same name)", "id", False)]),
+     F("OR its id (when two deleted groups have the same name)", "id", False)],
+    need_one=("deleted", "id")),
   T("List all Teams", "Every Microsoft Teams team in the organization.",
     "teams team list --output text", []),
   T("Teams a user is in", "The Teams one person is a direct member of.",
@@ -337,6 +360,65 @@ TASKS = {
     "Changes nothing; a CSV is saved in the Records folder.",
     "", [F("Team display name (blank = every Team)", "team", False)],
     workflow="team_settings"),
+  # ---- v0.31 (12-29-2026): change what the Team settings review points out.
+  # The CLI takes only the Team's ID here (not its name), so the box has a
+  # Pick... list of Teams that fills in the ID. A blank choice is left out of
+  # the command: that setting stays as it is.
+  T("Change what guests can do in a Team",
+    "Lets guests create, edit or delete channels in one Team, or stops them. A box left "
+    "blank stays as it is. 'Team settings review' shows the settings now.",
+    "teams guestsettings set --teamId {teamid} [--allowCreateUpdateChannels {create}] "
+    "[--allowDeleteChannels {delete}]",
+    [F("Team ID (Pick... finds it by name)", "teamid"),
+     F("Guests can create and edit channels (blank = no change)", "create", False, choices=ON_OFF),
+     F("Guests can delete channels (blank = no change)", "delete", False, choices=ON_OFF)],
+    need_one=("create", "delete")),
+  T("Change what members can do in a Team",
+    "What members (not owners) may do in one Team: channels, tabs, connectors and apps. A "
+    "box left blank stays as it is. 'Team settings review' shows the settings now.",
+    "teams membersettings set --teamId {teamid} [--allowCreateUpdateChannels {create}] "
+    "[--allowDeleteChannels {delete}] [--allowAddRemoveApps {apps}] "
+    "[--allowCreateUpdateRemoveTabs {tabs}] [--allowCreateUpdateRemoveConnectors {connectors}]",
+    [F("Team ID (Pick... finds it by name)", "teamid"),
+     F("Members can create and edit channels (blank = no change)", "create", False, choices=ON_OFF),
+     F("Members can delete channels (blank = no change)", "delete", False, choices=ON_OFF),
+     F("Members can add and remove apps (blank = no change)", "apps", False, choices=ON_OFF),
+     F("Members can add, edit and remove tabs (blank = no change)", "tabs", False, choices=ON_OFF),
+     F("Members can add, edit and remove connectors (blank = no change)", "connectors", False,
+       choices=ON_OFF)],
+    need_one=("create", "delete", "apps", "tabs", "connectors")),
+  T("Change a Team's message settings",
+    "Who may edit and delete messages in one Team, and whether @team and @channel mentions "
+    "work. A box left blank stays as it is.",
+    "teams messagingsettings set --teamId {teamid} [--allowUserEditMessages {edit}] "
+    "[--allowUserDeleteMessages {delete}] [--allowOwnerDeleteMessages {ownerdelete}] "
+    "[--allowTeamMentions {teamat}] [--allowChannelMentions {channelat}]",
+    [F("Team ID (Pick... finds it by name)", "teamid"),
+     F("People can edit their own messages (blank = no change)", "edit", False, choices=ON_OFF),
+     F("People can delete their own messages (blank = no change)", "delete", False, choices=ON_OFF),
+     F("Owners can delete anyone's messages (blank = no change)", "ownerdelete", False,
+       choices=ON_OFF),
+     F("@team mentions allowed (blank = no change)", "teamat", False, choices=ON_OFF),
+     F("@channel mentions allowed (blank = no change)", "channelat", False, choices=ON_OFF)],
+    need_one=("edit", "delete", "ownerdelete", "teamat", "channelat")),
+  T("Change a Team's GIF, sticker and meme settings",
+    "Turns GIFs, stickers and memes, and people's own memes, on or off in one Team, and "
+    "sets how strictly GIFs are filtered. A box left blank stays as it is.",
+    "teams funsettings set --teamId {teamid} [--allowGiphy {gifs}] "
+    "[--giphyContentRating {rating}] [--allowStickersAndMemes {stickers}] "
+    "[--allowCustomMemes {memes}]",
+    [F("Team ID (Pick... finds it by name)", "teamid"),
+     F("GIFs allowed (blank = no change)", "gifs", False, choices=ON_OFF),
+     F("GIF filter (blank = no change)", "rating", False, choices=["", "Strict", "Moderate"]),
+     F("Stickers and memes allowed (blank = no change)", "stickers", False, choices=ON_OFF),
+     F("People can add their own memes (blank = no change)", "memes", False, choices=ON_OFF)],
+    need_one=("gifs", "rating", "stickers", "memes")),
+  T("Make a Team private or public",
+    "Private = an owner has to add people. Public = anyone in the organization can find the "
+    "Team, join it and open its files.",
+    "teams team set --id {teamid} --visibility {visibility}",
+    [F("Team ID (Pick... finds it by name)", "teamid"),
+     F("Make it", "visibility", choices=["Private", "Public"], default="Private")]),
   T("Create a Team",
     "Creates a new Team (with its Microsoft 365 group and SharePoint site) and waits until "
     "it is ready. Owners / members: comma-separated sign-in names.",
@@ -359,9 +441,12 @@ TASKS = {
   T("Delete a Team (DESTRUCTIVE)",
     "Deletes the Team, its group, files and conversations (recoverable for 30 days from "
     "'Deleted Microsoft 365 groups').",
-    "teams team remove --name {team} --force", [F("Team display name", "team")], destructive=True),
+    "teams team remove --name {team} --force", [F("Team display name", "team")], destructive=True,
+    warning="The Team's files, conversations, mailbox and calendar are deleted with it "
+            "(recoverable for 30 days)."),
   T("List a Team's channels", "The channels in one Team. Choose a type to see only those.",
-    "teams channel list --teamName {team} [--type {ctype}] --output text",
+    "teams channel list --teamName {team} [--type {ctype}] --query \"[].{name:displayName, "
+    "type:membershipType, description:description, id:id}\" --output text",
     [F("Team display name", "team"),
      F("Only this type (blank = all)", "ctype", False, choices=["", "standard", "private", "shared"])]),
   T("Add a channel to a Team",
@@ -401,12 +486,28 @@ TASKS = {
   # v0.7 (10-23-2026): options checked against the CLI's docs.
   T("Service health right now", "The current health of every Microsoft 365 service.",
     "tenant serviceannouncement health list --output text", []),
-  T("Current service issues", "Incidents and advisories Microsoft is working on. Name a "
-    "service (e.g. Exchange Online) to see only its issues.",
-    "tenant serviceannouncement healthissue list [--service {service}] --output text",
+  # v0.32 (12-29-2026): the CLI lists every issue of the past year with only an ID
+  # and a title - 282 of the 290 were solved when this was checked. --query keeps
+  # the open ones and adds the service and dates. Run live.
+  T("Current service issues", "Incidents and advisories Microsoft is working on now, the "
+    "latest update first. Name a service (e.g. Exchange Online) to see only its issues.",
+    "tenant serviceannouncement healthissue list [--service {service}] --query "
+    "\"reverse(sort_by([?isResolved==`false`], &lastModifiedDateTime))[*]"
+    ".{id:id, service:service, type:classification, started:startDateTime, updated:lastModifiedDateTime, title:title}\" --output text",
     [F("Only this service (optional) e.g. Microsoft Teams", "service", False)]),
-  T("Message center updates", "Microsoft's announcements of upcoming changes.",
-    "tenant serviceannouncement message list [--service {service}] --output text",
+  T("Service issues of the past year (solved ones too)",
+    "Every incident and advisory Microsoft still lists, about a year back, the latest "
+    "update first. Useful to answer 'was there a problem that day?'.",
+    "tenant serviceannouncement healthissue list [--service {service}] --query "
+    "\"reverse(sort_by([*], &lastModifiedDateTime))[*]"
+    ".{id:id, service:service, type:classification, started:startDateTime, updated:lastModifiedDateTime, solved:isResolved, title:title}\" --output text",
+    [F("Only this service (optional) e.g. Microsoft Teams", "service", False)]),
+  T("Message center updates", "Microsoft's announcements of upcoming changes, the newest "
+    "first. act_by is the date by which you must have done something, where there is one.",
+    "tenant serviceannouncement message list [--service {service}] --query "
+    "\"reverse(sort_by([*], &lastModifiedDateTime))[*]"
+    ".{id:id, updated:lastModifiedDateTime, act_by:actionRequiredByDateTime || '', "
+    "major:isMajorChange, title:title, services:join(', ', services)}\" --output text",
     [F("Only this service (optional) e.g. SharePoint Online", "service", False)]),
   T("Security alerts", "Security alerts raised for the organization.",
     "tenant security alerts list --output text", []),
@@ -513,10 +614,13 @@ TASKS = {
     "tenant people pronouns get --output text", []),
   T("Search the audit log",
     "Audit records of one kind (sign-ins and directory changes, Exchange, SharePoint...). "
-    "Dates like 2026-10-01. Needs audit logging switched on.",
+    "Microsoft gives the CLI only the last 7 days; without dates you get the last 24 hours. "
+    "Times are UTC. Needs audit logging switched on. 'DLP' needs a permission the CLI does "
+    "not normally have.",
     "purview auditlog list --contentType {ctype} [--startTime {start}] [--endTime {end}] --output text",
     [F("Kind of records", "ctype", choices=["AzureActiveDirectory", "Exchange", "SharePoint", "General", "DLP"]),
-     F("From (optional) e.g. 2026-10-01", "start", False), F("Until (optional)", "end", False)]),
+     F("From date (optional, YYYY-MM-DD, at most 7 days ago)", "start", False),
+     F("Up to date (optional, YYYY-MM-DD; this day itself is NOT included)", "end", False)]),
   T("Retention labels", "The retention labels defined in Purview.",
     "purview retentionlabel list --output text", []),
   # v0.19 (11-10-2026): run live (read-only); none in the tenant.
@@ -529,8 +633,8 @@ TASKS = {
     "event-based retention labels of its event type (for example a staff member "
     "leaving). Blank means none have been recorded.",
     "purview retentionevent list --output text", []),
-  T("Sensitivity labels", "The sensitivity labels defined in Purview. 'The resource could "
-    "not be found' means the organization has none, or its licenses do not include "
+  T("Sensitivity labels", "The sensitivity labels the account you are signed in with can "
+    "use. 'The resource could not be found' means the organization has none, or its licenses do not include "
     "them (Microsoft Purview Information Protection).",
     "purview sensitivitylabel list --output text", []),
  ],
@@ -553,10 +657,12 @@ TASKS = {
   # Audience none|contactsOnly|all; date-times like 2025-01-06T11:00:00
   # with a time zone name).
   T("A user's calendars",
-    "Every calendar in one user's mailbox (name, color, default). Signed in as yourself, "
+    "Every calendar in one user's mailbox (name, owner, default). Signed in as yourself, "
     "you see another person's calendars only if they shared them with you (otherwise "
     "'Access is denied') - or when the CLI is signed in app-only.",
-    "outlook calendar list --userName {email} --output text", [F("User (UPN)", "email")]),
+    "outlook calendar list --userName {email} --query \"[].{name:name, owner:owner.address, "
+    "can_edit:canEdit, default:isDefaultCalendar, id:id}\" --output text",
+    [F("User (UPN)", "email")]),
   # v0.21 (11-13-2026): run live (read-only).
   T("A user's calendar groups",
     "The calendar groups in one user's mailbox (for example 'My Calendars' and 'Other "
@@ -565,20 +671,31 @@ TASKS = {
     "outlook calendargroup list --userName {email} --output text", [F("User (UPN)", "email")]),
   T("A user's calendar events",
     "Events in one user's default calendar. Give a date range (YYYY-MM-DD) to see only those "
-    "days. Signed in as yourself, you see another person's events only if they shared their "
+    "days. Times are UTC. A repeating meeting is listed once, on its FIRST date, so a date "
+    "range can miss it. "
+    "Signed in as yourself, you see another person's events only if they shared their "
     "calendar with you (otherwise 'Access is denied') - or when the CLI is signed in app-only.",
     "outlook event list --userName {email} [--startDateTime {start}] [--endDateTime {end}] "
-    "--properties \"subject,start,end,organizer,isCancelled\" --output text",
+    "--properties \"subject,start,end,organizer,isCancelled\" --query "
+    "\"sort_by([*], &start.dateTime)[*].{start_utc:start.dateTime, end_utc:end.dateTime, "
+    "subject:subject, organizer:organizer.emailAddress.address, canceled:isCancelled}\" "
+    "--output text",
     [F("User (UPN)", "email"), F("From date (optional, YYYY-MM-DD)", "start", False),
-     F("To date (optional, YYYY-MM-DD)", "end", False)]),
+     F("Up to date (optional, YYYY-MM-DD; this day itself is NOT included)", "end", False)]),
   T("Messages in a user's mail folder",
     "The messages in one folder of a user's mailbox (e.g. inbox, sentitems, deleteditems, "
-    "archive). Signed in as yourself, you need Full Access to that mailbox - or the CLI "
-    "must be signed in app-only.",
-    "outlook message list --userName {email} --folderName {folder} --output text",
+    "archive): date, sender, first recipient and subject. Give dates to see only those "
+    "days - a big folder takes long without them. Signed in as yourself, you need Full "
+    "Access to that mailbox - or the CLI must be signed in app-only.",
+    "outlook message list --userName {email} --folderName {folder} [--startTime {start}] "
+    "[--endTime {end}] --query \"[].{received_utc:receivedDateTime, "
+    "from:from.emailAddress.address, to:toRecipients[0].emailAddress.address, "
+    "subject:subject, read:isRead, attachments:hasAttachments}\" --output text",
     [F("User (UPN)", "email"),
      F("Folder", "folder", choices=["inbox", "sentitems", "drafts", "deleteditems", "archive",
-                                    "junkemail"], default="inbox")]),
+                                    "junkemail"], default="inbox"),
+     F("From date (optional, YYYY-MM-DD)", "start", False),
+     F("Up to date (optional, YYYY-MM-DD; this day itself is NOT included)", "end", False)]),
   T("Turn on automatic replies (until turned off)",
     "Out of office for a user, starting now, until someone turns it off. The internal "
     "message goes to people in your organization; choose who outside it gets the external one. "
@@ -664,6 +781,22 @@ TASKS = {
   T("Email activity - per person", "Mail sent, received and read per person.",
     "outlook report mailactivityuserdetail --period {period} --output csv",
     [F("Period", "period", choices=["D7", "D30", "D90", "D180"], default="D30")]),
+  # v0.32 (12-29-2026): run live.
+  T("Mail apps used - per person",
+    "Which programs each person reads mail with: Outlook (Windows, Mac, mobile, web), other "
+    "phone apps, and the old POP3, IMAP4 and SMTP programs.",
+    "outlook report mailappusageuserdetail --period {period} --output csv",
+    [F("Period", "period", choices=["D7", "D30", "D90", "D180"], default="D30")]),
+  T("SharePoint activity - per person",
+    "Files viewed or edited, synced and shared per person - with a column for files shared "
+    "OUTSIDE the organization.",
+    "spo report activityuserdetail --period {period} --output csv",
+    [F("Period", "period", choices=["D7", "D30", "D90", "D180"], default="D30")]),
+  T("Microsoft 365 groups and Teams - last activity",
+    "Each group's last activity date, owner, members and guests, mail, files and storage. "
+    "Sort by the last activity date to find groups nobody uses.",
+    "entra m365group report activitydetail --period {period} --output csv",
+    [F("Period", "period", choices=["D7", "D30", "D90", "D180"], default="D180")]),
   T("SharePoint site usage - per site", "Files, storage and activity of each SharePoint site.",
     "spo report siteusagedetail --period {period} --output csv",
     [F("Period", "period", choices=["D7", "D30", "D90", "D180"], default="D30")]),
@@ -700,7 +833,9 @@ TASKS = {
     "Administrators first - and what is worth a second look: too many or too few Global "
     "Administrators, an account with many roles, a blocked account that still holds one, "
     "and (v0.14) anyone with a role who has NO MFA method registered or has not "
-    "signed in for the days you choose. "
+    "signed in for the days you choose. When a role is given to a group, each person in "
+    "the group is listed and checked too. Roles that someone can switch on for a while "
+    "(PIM, Entra ID P2) are listed only while they are on. "
     "Changes nothing; a CSV is saved in the Records folder. Works without Entra ID P2 "
     "(reads Microsoft Graph); needs RoleManagement.Read.Directory or Directory.Read.All, "
     "and AuditLog.Read.All (with Entra ID P1 or P2) for the MFA and sign-in checks.",
@@ -782,12 +917,19 @@ TASKS = {
     [F("Site title", "title"), F("Site URL e.g. https://contoso.sharepoint.com/sites/News", "url"),
      F("Description (optional)", "desc", False)]),
   T("Delete a site (DESTRUCTIVE)",
-    "Deletes a site - it goes to the SharePoint recycle bin for 93 days ('Deleted sites').",
+    "Deletes a site - it goes to the SharePoint recycle bin for 93 days ('Deleted sites'). "
+    "If the site belongs to a Team or a Microsoft 365 group, the WHOLE Team / group is "
+    "deleted with it: conversations, mailbox and calendar. Those can be brought back for "
+    "only 30 days, with 'Restore a deleted Microsoft 365 group'.",
     "spo site remove --url {url} --force",
-    [F("Site URL", "url")], destructive=True),
+    [F("Site URL", "url")], destructive=True,
+    warning="If this site belongs to a Team or a Microsoft 365 group, the WHOLE Team / group "
+            "is deleted with it: conversations, mailbox and calendar (recoverable for 30 days)."),
   T("Deleted sites (recycle bin)", "Sites deleted in the last 93 days.",
     "spo tenant recyclebinitem list --output text", []),
-  T("Restore a deleted site", "Brings a deleted site back from the recycle bin.",
+  T("Restore a deleted site",
+    "Brings a deleted site back from the recycle bin. For the site of a Team or a Microsoft "
+    "365 group, use 'Restore a deleted Microsoft 365 group' within 30 days.",
     "spo tenant recyclebinitem restore --siteUrl {url}", [F("Site URL", "url")]),
   T("Site collection admins of a site", "Who has full control of a site.",
     "spo site admin list --siteUrl {url} --asAdmin --output text", [F("Site URL", "url")]),
@@ -826,9 +968,11 @@ TASKS = {
     "If nothing at all is shown, the CLI may be hiding the list (a CLI v11.11 problem: it "
     "shows the people only when SharePoint also sends a count above 0 - fixed in CLI "
     "12.0; update the CLI in Settings > Set up the CLI) - or use 'List guest users' in "
-    "Users to see every guest account.",
-    "spo externaluser list [--siteUrl {url}] --output text",
-    [F("Only this site (optional)", "url", False)]),
+    "Users to see every guest account. Saves external-users.csv in the Records "
+    "folder. Read-only.",
+    # v0.32: a workflow, because one command gives 10 people (50 at most).
+    "", [F("Only this site (optional)", "url", False)],
+    workflow="external_users"),
   T("SharePoint organization settings", "The SharePoint / OneDrive settings for the whole organization.",
     "spo tenant settings list --output text", []),
   # v0.14 (10-29-2026): read-only; options checked with the CLI's --help
@@ -848,7 +992,9 @@ TASKS = {
   T("Lists and libraries on a site",
     "The lists and document libraries people can see on one site (SharePoint's hidden "
     "system lists are left out).",
-    "spo list list --webUrl {url} --filter \"Hidden eq false\" --output text",
+    "spo list list --webUrl {url} --filter \"Hidden eq false\" --query \"[].{Title:Title, "
+    "Items:ItemCount, LastChanged:LastItemUserModifiedDate, "
+    "Address:RootFolder.ServerRelativeUrl, Id:Id}\" --output text",
     [F("Site URL e.g. https://contoso.sharepoint.com/sites/Team", "url")]),
   # v0.21 (11-13-2026): six more SharePoint reads, each run live (read-only).
   T("Subsites of a site",
@@ -1204,6 +1350,47 @@ TASKS = {
          F("Include subfolders", "subfolders", choices=["Yes", "No"], default="Yes"),
          F("Which links", "kind", choices=[SHARE_ANYONE, SHARE_ALL], default=SHARE_ANYONE)],
     workflow="shared_links"),
+  # ---- v0.31 (12-29-2026): remove the links the review finds ------------------
+  T("Remove sharing links from the files in a folder (DESTRUCTIVE)",
+    "Finds the files in one folder of a site (and its subfolders) that have sharing links, "
+    "saves a list of them, asks you, then removes the links - by default only 'anyone with "
+    "the link' links. The files stay; whoever used a removed link can no longer open the "
+    "file with it. A link cannot be put back - a new one has to be made and sent. Each file "
+    "is checked again afterwards.",
+    "", [F("Site URL e.g. https://contoso.sharepoint.com/sites/Team", "url"),
+         F("Folder e.g. Shared Documents", "folder", default="Shared Documents"),
+         F("Include subfolders", "subfolders", choices=["Yes", "No"], default="Yes"),
+         F("Which links", "kind", choices=[SHARE_ANYONE, SHARE_ALL], default=SHARE_ANYONE)],
+    destructive=True, workflow="remove_links"),
+  T("Remove 'anyone' links from a file (DESTRUCTIVE)",
+    "Removes every 'anyone with the link' link from one file. The file stays, and links for "
+    "specific people or the organization stay. A removed link cannot be put back.",
+    "spo file sharinglink clear --webUrl {url} --fileUrl {file} --scope anonymous --force",
+    [F("Site URL e.g. https://contoso.sharepoint.com/sites/Team", "url"),
+     F("File e.g. /sites/Team/Shared Documents/report.docx", "file")], destructive=True),
+  T("Remove every sharing link from a file (DESTRUCTIVE)",
+    "Removes ALL sharing links from one file - anyone, organization and specific people. "
+    "The file stays; people who had it only through a link lose it. A removed link cannot "
+    "be put back. An 'existingAccess' link may stay: SharePoint makes it itself and it "
+    "opens the file only for people who already have access.",
+    "spo file sharinglink clear --webUrl {url} --fileUrl {file} --force",
+    [F("Site URL e.g. https://contoso.sharepoint.com/sites/Team", "url"),
+     F("File e.g. /sites/Team/Shared Documents/report.docx", "file")], destructive=True),
+  T("Remove 'anyone' links from a folder (DESTRUCTIVE)",
+    "Removes the 'anyone with the link' links made for the folder ITSELF (links made for "
+    "single files inside it stay - see 'Remove sharing links from the files in a folder'). "
+    "A removed link cannot be put back.",
+    "spo folder sharinglink clear --webUrl {url} --folderUrl {folder} --scope anonymous --force",
+    [F("Site URL e.g. https://contoso.sharepoint.com/sites/Team", "url"),
+     F("Folder e.g. /sites/Team/Shared Documents/Projects", "folder")], destructive=True),
+  T("Remove every sharing link from a folder (DESTRUCTIVE)",
+    "Removes ALL sharing links made for the folder ITSELF - anyone, organization and "
+    "specific people. People who had the folder only through a link lose it and the files "
+    "in it. A removed link cannot be put back. An 'existingAccess' link may stay: "
+    "SharePoint makes it itself and it works only for people who already have access.",
+    "spo folder sharinglink clear --webUrl {url} --folderUrl {folder} --force",
+    [F("Site URL e.g. https://contoso.sharepoint.com/sites/Team", "url"),
+     F("Folder e.g. /sites/Team/Shared Documents/Projects", "folder")], destructive=True),
  ],
  "Security": [
   # ---- v0.14: guided, read-only (m365_workflows.conditional_access) ----------
@@ -1314,7 +1501,9 @@ TASKS = {
     "live): name, whether it is the default one, type and region. The Name column is "
     "what other Power Platform commands need. You need to be a Power Platform or Global "
     "administrator.",
-    "flow environment list --query \"[].{Environment:properties.displayName,"
+    # v0.32: 'flow environment list' has no --asAdmin and leaves out the
+    # environments that were not shared with the administrator.
+    "pp environment list --asAdmin --query \"[].{Environment:properties.displayName,"
     "Default:properties.isDefault,Type:properties.environmentSku,Region:location,"
     "Name:name}\" --output text", []),
   T("Power Automate flows and Power Apps review",
@@ -1397,14 +1586,14 @@ TASKS = {
     "The solutions (packages of apps, flows, tables and other parts) installed in one "
     "environment: name, version and publisher. You need access to the environment's "
     "Dataverse, or to be a Power Platform or Global administrator.",
-    "pp solution list --environmentName {env} --output text",
+    "pp solution list --environmentName {env} --asAdmin --output text",
     [F("Environment name (the Name column of 'Power Platform environments')", "env")]),
   T("Dataverse tables in an environment",
     "Every Dataverse table in one environment (hundreds - most are Microsoft's own): "
     "schema name, logical name and whether it is part of a managed solution. You need "
     "access to the environment's Dataverse, or to be a Power Platform or Global "
     "administrator.",
-    "pp dataverse table list --environmentName {env} --output text",
+    "pp dataverse table list --environmentName {env} --asAdmin --output text",
     [F("Environment name (the Name column of 'Power Platform environments')", "env")]),
   # v0.23 (11-16-2026): run live (read-only).
   T("Solution publishers in an environment",
@@ -1412,13 +1601,13 @@ TASKS = {
     "solution says it comes from): id, unique name and display name. Microsoft's own "
     "publishers are left out. You need access to the environment's Dataverse, or to be a "
     "Power Platform or Global administrator.",
-    "pp solution publisher list --environmentName {env} --output text",
+    "pp solution publisher list --environmentName {env} --asAdmin --output text",
     [F("Environment name (the Name column of 'Power Platform environments')", "env")]),
   T("AI Builder models in an environment",
     "The AI Builder models (forms processing, prediction, text and other AI models) "
     "people built in one environment. Blank means none. You need access to the "
     "environment's Dataverse, or to be a Power Platform or Global administrator.",
-    "pp aibuildermodel list --environmentName {env} --output text",
+    "pp aibuildermodel list --environmentName {env} --asAdmin --output text",
     [F("Environment name (the Name column of 'Power Platform environments')", "env")]),
   T("On-premises data gateways",
     "The on-premises data gateways that let Power Platform and Power BI reach servers "
@@ -1526,6 +1715,9 @@ WORKFLOW_PLANS = {
                      "and its owner, member and guest counts -> show them in plain words "
                      "with notes -> save team-settings.csv in the Records folder. Nothing "
                      "is changed. Click Run to start.",
+    "external_users": "Workflow (read-only): spo externaluser list, 50 people at a time "
+                      "until the end -> list them -> save external-users.csv in the "
+                      "Records folder. Nothing is changed. Click Run to start.",
     "power_platform": "Workflow (read-only): list the Power Platform environments -> list "
                       "every flow and app as an administrator -> look up who made each one "
                       "-> read each flow's trigger and connectors (unless skipped) -> list "
@@ -1535,24 +1727,79 @@ WORKFLOW_PLANS = {
                     "read each file's sharing links -> list them with notes -> save "
                     "shared-links.csv in the Records folder (no link addresses). Nothing is "
                     "changed. Click Run to start.",
+    "remove_links": "Workflow: list the files in the folder (and subfolders) -> read each "
+                    "file's sharing links -> save shared-links.csv in the Records folder "
+                    "(no link addresses) -> ask you -> remove the links -> check each file "
+                    "again -> save links-removed.csv. Click Run to start.",
 }
 
 # =============================================================================
 # SECTION: Command building (same engine as GAMGUI)
 # =============================================================================
 
+def split_command(text):
+    # v0.31: a typed or edited command as a list of words - the reverse of
+    # quote_if_needed: "a \"b\" c" and --option="-a b" are ONE word each.
+    words = []
+    for m in re.finditer(r'(--[A-Za-z][A-Za-z0-9-]*=)?"((?:[^"\\]|\\.)*)"(?=\s|$)|"([^"]*)"|\S+',
+                         text, re.S):
+        if m.group(2) is not None:
+            words.append((m.group(1) or "") + m.group(2).replace('\\"', '"'))
+        else:
+            words.append(m.group(3) if m.group(3) is not None else m.group(0))
+    return words
+
 def quote_if_needed(value):
     value = value.strip()
+    joined = re.match(r"(--[A-Za-z][A-Za-z0-9-]*=)(-.*)", value, re.S)
+    if joined:                                       # v0.31: --option="-a b"
+        return joined.group(1) + quote_if_needed(joined.group(2))
     if value.startswith('"') and value.endswith('"') and len(value) > 1:
         return value
     if " " in value or '"' in value:
         return '"' + value.replace('"', '\\"') + '"'
     return value
 
+# v0.31: the CLI reads a value that starts with a dash as more options:
+# '--newPassword -Abc1' arrives as an EMPTY password plus the options A, b, c, 1.
+# Written as one word, --newPassword=-Abc1, it arrives unchanged (checked with the
+# CLI's own parser for every option M365GUI uses).
+_OPTION_RE = re.compile(r"--[A-Za-z][A-Za-z0-9-]*|-[A-Za-z]")
+
+def join_dash_values(argv):
+    # The argument list with '--option', '-text' written as '--option=-text'.
+    # A next word that is an option itself ('--force', '-o') is left alone;
+    # build_command joins those too, because it knows what came from a box.
+    out = []
+    for word in argv:
+        word = str(word)
+        if (out and word.startswith("-") and len(word) > 1 and not _OPTION_RE.fullmatch(word)
+                and _OPTION_RE.fullmatch(out[-1]) and out[-1].startswith("--")):
+            out[-1] += "=" + word
+        else:
+            out.append(word)
+    return out
+
+def iso_date(text):
+    # v0.32: 12-31-2026 or 12/31/2026 -> 2026-12-31, the only form the CLI takes.
+    # Anything else stays as it was typed.
+    found = re.fullmatch(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})", str(text or "").strip())
+    if not found or not 1 <= int(found.group(1)) <= 12 or not 1 <= int(found.group(2)) <= 31:
+        return text
+    return "%s-%02d-%02d" % (found.group(3), int(found.group(1)), int(found.group(2)))
+
+
 def build_command(task, values, category=""):
     # v0.6: pasted curly quotes / invisible characters in address and ID
     # boxes are removed first (clean_identifier_values, as in GAMGUI 2.93).
     values = clean_identifier_values(task, values, category)
+    for field in task.get("fields", []):
+        if "YYYY-MM-DD" in field["label"]:
+            values[field["key"]] = iso_date(values.get(field["key"], ""))
+    need = task.get("need_one", ())           # v0.31
+    if need and not any(str(values.get(k) or "").strip() for k in need):
+        return "", [], ("Fill in the name or the id." if "id" in need     # v0.32: a restore
+                        else "Choose at least one setting to change.")
     template = task["template"]
     # v0.23: a YES_NO box in a segment [--flag {key}] is an on/off switch -
     # Yes leaves the bare --flag (the CLI's switches take no value), No or
@@ -1597,6 +1844,10 @@ def build_command(task, values, category=""):
             inner = filled[1:-1]
             argv.append(inner)
             display_parts.append(quote_if_needed(inner))
+        elif (token.startswith("{") and filled.startswith("-") and argv
+              and argv[-1].startswith("--")):
+            argv[-1] += "=" + filled                 # v0.31: see join_dash_values
+            display_parts[-1] += "=" + quote_if_needed(filled)
         else:
             argv.append(filled)
             display_parts.append(quote_if_needed(filled))
@@ -1754,7 +2005,8 @@ def script_text(argv, kind, task_name, app_version, date_text):
 # The session log and the Run-for-each-CSV-row record hold the commands that
 # ran; a password typed into Reset password / Create user / Check a password
 # must not be stored there. The screen still shows the command as typed.
-_SECRET_RE = re.compile(r"(?i)(--(?:new|current)?password(?:\s+|=))(\"[^\"]*\"|'[^']*'|\S+)")
+_SECRET_RE = re.compile(r"(?i)(--(?:new|current)?password(?:\s+|=))(\"(?:[^\"\\]|\\.)*\"(?=\s|$)|"
+                        r"\"[^\"]*\"|'[^']*'|\S+)")
 
 # v0.16 (11-02-2026): access tokens too. 'm365 ... --debug' (what the
 # Troubleshooting advice suggests) prints every request's headers, including
@@ -1839,6 +2091,8 @@ def picker_kind(category, task, field):
         return "user"
     if field["key"] == "connection":
         return "connection"
+    if field["key"] == "teamid":              # v0.31: fills in the Team's ID
+        return "team"
     if field["key"] == "team" or (category == "Groups (Entra)" and field["key"] == "name"):
         return "group"
     return None
@@ -1867,6 +2121,21 @@ def people_choices(lists):
 
 GROUP_LIST_COMMAND = ["entra", "group", "list", "--properties", "displayName,mail",
                       "--output", "json"]
+
+# v0.31: the Teams for a "Team ID" box: picked by name, the box gets the ID.
+TEAM_LIST_COMMAND = ["teams", "team", "list", "--output", "json"]
+
+def team_choices(teams, text):
+    # 'teams team list' JSON -> [(label, id)] whose name (or ID) contains every
+    # word typed (blank = all). Two Teams can have the same name, so the label
+    # shows the start of the ID.
+    words = (text or "").lower().split()
+    out = []
+    for t in teams or []:
+        name, tid = (t or {}).get("displayName") or "", (t or {}).get("id") or ""
+        if tid and all(w in (name + " " + tid).lower() for w in words):
+            out.append(("%s  [%s]" % (name or "(no name)", tid[:8]), tid))
+    return sorted(out, key=lambda pair: pair[0].lower())
 
 # ---- Connections (v0.11, like GAMGUI's Section dropdown) ---------------------
 # The CLI keeps a connection for every account it was signed in with; the

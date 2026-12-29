@@ -18,8 +18,8 @@ def build(name, **values):
     return c.build_command(tasks[name], values, "Outlook")
 
 _d, argv, err = build("A user's calendars", email="ann@contoso.com")
-check(not err and argv == ["outlook", "calendar", "list", "--userName", "ann@contoso.com",
-                           "--output", "text"], "calendars: %s" % argv)
+check(not err and argv[:5] == ["outlook", "calendar", "list", "--userName", "ann@contoso.com"]
+      and argv[-2:] == ["--output", "text"], "calendars: %s" % argv)
 
 _d, argv, err = build("A user's calendar events", email="ann@contoso.com", start="", end="")
 check(not err and argv[:5] == ["outlook", "event", "list", "--userName", "ann@contoso.com"]
@@ -31,8 +31,8 @@ check(not err and argv[5:9] == ["--startDateTime", "2026-11-01", "--endDateTime"
       "events with a date range")
 
 _d, argv, err = build("Messages in a user's mail folder", email="ann@contoso.com", folder="sentitems")
-check(not err and argv == ["outlook", "message", "list", "--userName", "ann@contoso.com",
-                           "--folderName", "sentitems", "--output", "text"], "messages in a folder")
+check(not err and argv[:7] == ["outlook", "message", "list", "--userName", "ann@contoso.com",
+                               "--folderName", "sentitems"] and argv[7] == "--query", "messages in a folder")
 
 name = "Turn on automatic replies (until turned off)"
 _d, argv, err = build(name, email="ann@contoso.com", internal="I am out until Monday.",

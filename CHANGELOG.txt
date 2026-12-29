@@ -1,6 +1,120 @@
 ================================================================================
   CHANGELOG - M365GUI
 ================================================================================
+12-29-2026  v0.32 SERVICE ISSUES THAT ARE STILL OPEN, THREE MORE REPORTS.
+                  - Current service issues listed every issue of the past
+                    year, solved ones too, with only an ID and a title. It
+                    now lists the open ones, the latest update first, with
+                    the service and the dates. The complete list is the
+                    new task Service issues of the past year.
+                  - Message center updates: the newest first, with the
+                    date, the date by which you must act, and the
+                    services. They had only an ID and a title.
+                  - Reports: Mail apps used - per person (also shows old
+                    POP3 / IMAP4 programs), SharePoint activity - per
+                    person (with files shared outside), Microsoft 365
+                    groups and Teams - last activity.
+                  - A user's calendar events showed no dates, Messages in
+                    a user's mail folder no sender, and List a Team's
+                    channels no type (private or shared). They do now.
+                    Calendars show their owner, and the lists and
+                    libraries of a site their size and last change.
+                  - Messages in a user's mail folder: a date range. The
+                    calendar events task now says that the last day of
+                    its range is not included.
+                  - Rename user, Set job title and Rename a group ask for
+                    at least one box. With all of them blank, nothing
+                    changed and it still looked like a success.
+                  - "Attempted to perform an unauthorized operation" on a
+                    SharePoint site: M365GUI says that you are not an
+                    admin of that site and which task fixes it.
+                  - Search the audit log says that Microsoft gives only
+                    the last 7 days (24 hours without dates). Its example
+                    date was refused.
+                  - Power Platform environments and the Power Automate and
+                    Power Apps review ask for every environment, as an
+                    administrator. Before, those that were not shared with
+                    the signed-in person could be missing. If the complete
+                    list is refused, the review says NOT COMPLETE.
+                  - Who holds admin roles: when a role was given to a
+                    group, only the group was listed. Now each person in
+                    it is listed and checked for MFA, last sign-in and a
+                    blocked account, and counts as an administrator.
+                  - External (guest) users files were shared with showed
+                    only the first 10 people, without a word: one command
+                    gives 10, and 50 at most. It now reads every page,
+                    says how many there are, and saves a CSV file.
+                  - Date boxes also take MM-DD-YYYY.
+                  - Staff hand-off: when Microsoft did not give the
+                    person's groups or licenses, it said "0 groups" or
+                    "they had none" and ended with OK. It now says that
+                    they could not be read and that nothing was removed.
+                    Licenses also stay when the files could not all be
+                    copied.
+                  - Compromised account response and Staff hand-off: when
+                    blocking sign-in, signing out or the new password did
+                    not work, or Stop left them out, the last lines now
+                    say ATTENTION, the person MAY STILL BE ABLE TO SIGN
+                    IN, and name the steps. It was only "1 not OK".
+                  - Staff hand-off: when your temporary access to the
+                    OneDrives could not be removed again, it now counts
+                    as a failed step and is in steps.csv.
+                  - Copy a user's OneDrive files: the count of the files
+                    that arrived is now part of the result. It ended as
+                    if all was well when some were missing.
+                  - Review Power Automate flows and Power Apps: what
+                    could not be read was shown as 0 or "(none)". It is
+                    now named, and listed again at the end.
+                  - Team settings review: no longer says "every Team has
+                    an owner" when some Teams could not be read.
+                  - Files shared by link / Remove sharing links: in a
+                    folder with more than 2,000 files, the end now says
+                    how many were NOT checked.
+                  - Restore a deleted Microsoft 365 group asks for the
+                    name or the id.
+                  - Permanently delete a user, Empty the user recycle bin
+                    and Delete a Team: the "Are you sure?" question says
+                    what is lost.
+                  - An empty result now says so. It was a blank line.
+                  - 263 tasks. Test: tests/test_v032_reports.py.
+12-29-2026  v0.31 REMOVE SHARING LINKS, CHANGE TEAM SETTINGS (10 new tasks).
+                  - The reviews could find risky links and loose Team settings
+                    but not fix them. Now they can be fixed.
+                  - SharePoint: Remove sharing links from the files in a
+                    folder (guided). It finds the files with links, saves the
+                    list, asks, removes the links - by default only 'anyone
+                    with the link' links - and checks each file again.
+                  - SharePoint: Remove 'anyone' links / every sharing link
+                    from one file or one folder (4 tasks). They ask first;
+                    files are never touched.
+                  - Teams: change what guests can do, what members can do,
+                    message settings, GIF / sticker / meme settings, and make
+                    a Team private or public (5 tasks). A box left blank
+                    stays as it is.
+                  - A Team ID box has a Pick... list: choose the Team by
+                    name, the ID is filled in (desktop and browser).
+                  - Files shared by link in a folder: SharePoint's own
+                    'existingAccess' links are no longer listed with "Every
+                    sharing link". They open a file only for people who
+                    already have access, so nothing is shared by them.
+                  - README.txt: task count and known limitations corrected.
+                  - 259 tasks. Test: tests/test_v031_fix_sharing.py.
+                  - Fixed: text that starts with a dash was lost. The CLI
+                    took it for options and got an empty value. This hit
+                    passwords, also about 1 in 70 of the random passwords
+                    M365GUI makes (Reset password, Create user, Compromised
+                    account response): the reset then failed. It also hit
+                    titles, descriptions and automatic replies.
+                  - When two groups or Teams have the same name, the CLI can
+                    ask which one you mean. Nobody can answer in M365GUI, and
+                    the command ended with a confusing warning. Now the
+                    choices are shown and a note says what to do.
+                  - Test: tests/test_v031_dash_and_questions.py.
+                  - Corrected: "Delete a site" did not say that the site of a
+                    Team or Microsoft 365 group takes the whole Team / group
+                    with it (30 days to bring it back, not 93). The task and
+                    the "Are you sure?" question now say so; "Delete group"
+                    too. Test: tests/test_v031_warnings.py.
 12-21-2026  v0.30 HELP > MANUAL.
                   - The Help menu starts with Manual and Manual as PDF
                     (Gabe). Manual opens the instruction manual (the
